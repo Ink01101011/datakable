@@ -15,9 +15,9 @@ import { mixedUsers } from './mixed-users'
 // (columnFilters, validity, search, sorting, pagination) from the built `@datakable/core`, in
 // production mode (T37). Memory = JS heap + typed-array backing stores after full GCs, taken
 // after the source data exists and while the table is alive: what the table adds on top of `data`.
-// Warm code (owner decision on R2 N2, 2026-11-23): each scenario runs twice first on its own data
-// of the same shape and size (measureWarm), so a reading is the table's state, not one-time code
-// cost, and does not depend on which tests ran before it.
+// Warm code (owner decision on R2 N2, 2026-11-23): each scenario runs five times first on its own
+// data of the same shape and size, then once on 64 rows (measureWarm), so a reading is the table's
+// state, not one-time code cost, and does not depend on which tests ran before it.
 //
 // Scenarios: 100k rows `{ id, age, name }`, all columns derived (zero-config), filter `age ≥ 10`
 // (90k rows kept), sort by `age`; then the default page of 10 rows, a client search on top, or no
@@ -376,7 +376,7 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
   // contains filters and a one-word query; (e): one string sort with a filter and a query; (f): the
   // same with a contains filter and two keystrokes (R F1, 2.3.0); (g): (f) sorted by a number
   // column instead (R2 N1, 2.3.0). The data's strings are internalized first (see #136 above): the
-  // reading is the table's. Warm readings (measureWarm): (a) 3.86, (b) 3.62, (c) 3.80 MB.
+  // reading is the table's. Warm readings (measureWarm): (a) 3.88, (b) 3.63, (c) 3.79 MB.
   const SETTLE_TURNS = 200
   /** Waits until no sliced job (collation ranks) is pending: the reading is of the sorted model. */
   const settled = async (t: { getRowModel(): { status: string } }) => {
@@ -428,13 +428,15 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
       ['usr', 'user'],
     ],
   ] as const) {
-    // #135 (d), (e), (f), (g) do not fit yet (#135 stays open; budget and spec unchanged, owner
-    // 2026-11-23). Warm readings here: (d) 6.32, (e) 5.01, (f) 6.21, (g) 5.08 MB; 2.2.0 read
-    // 10.75, 6.28, 10.28 and 7.92 MB in the same scenarios (warm, outside the harness). What is
-    // left of a string sort by `name` (100k distinct): the column's values (0.76 MB, kept by the
+    // #135 (d), (e), (f) do not fit yet, and (d)-(g) stay skipped (#135 stays open; budget and spec
+    // unchanged, owner 2026-11-24). Warm readings here, the four made live in a scratch copy:
+    // (d) 5.65, (e) 5.01, (f) 5.55, (g) 4.41 MB; 2.2.0 read 10.72, 6.35, 10.28 and 7.86 MB in the
+    // same scenarios (warm, outside the harness). (g) reads under 5 MB since R3: a `contains`
+    // filter over six cities keeps a byte per row, not a pointer per row (0.67 MB less). Of a
+    // string sort by `name` (100k distinct) are left the column's values (0.76 MB, kept by the
     // column cache and read by the next data version's ranks) and its ranks (0.38 MB, 4 bytes per
-    // row above 65,535 distinct strings). Of a `contains` filter: its folded cells (0.76 MB) and
-    // the column's values.
+    // row above 65,535 distinct strings); of a `contains` filter, the column's values and an id
+    // per row.
     const test = /^\((d|e|f|g)\)/.test(label) ? it.skip : it
     test(`#135 ${label}, data internalized first: ≤ ${BUDGET_MB} MB`, async () => {
       const fresh = () => internalized<PvtRow>(make())

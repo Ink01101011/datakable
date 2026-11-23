@@ -71,11 +71,33 @@ export function measureHeap<V>(
   return value instanceof Promise ? value.then(done) : done(value)
 }
 
-/** Warm-up runs of a scenario before its reading ({@link measureWarm}). */
-const WARM_RUNS = 2
+/** Full-size warm-up runs of a scenario before its reading ({@link measureWarm}). */
+const WARM_RUNS = 5
 
 /** The table the last {@link measureWarm} measured (its test has ended by the next call). */
 let measured: { destroy?: () => void } | undefined
+
+/**
+ * What a scenario's warm-up may leave behind, in MB ({@link measureWarm}): the baseline less the
+ * reading taken before the warm-up. It is the library's one-time cost for the scenario (compiled
+ * code, lazily built module state): 0.44-1.11 MB for a scenario run on its own, at most 0.62 MB
+ * after the others in the file (3 runs each). A table that kept one 100k-entry array after its
+ * `destroy()` (0.76 MB) reads 4.6 MB more.
+ */
+const WARM_RESIDUAL_MB = 1.25
+
+/** Rows of the small table that {@link measureWarm} builds right before its baseline. */
+const SMALL_ROWS = 64
+
+/**
+ * A reading once the scheduled callbacks have run: a search that has settled still holds its
+ * table until then (a 'name 99' warm-up kept 10 MB to the baseline), and so does the test before
+ * the current one its data.
+ */
+export async function settledHeap(): Promise<number> {
+  for (let k = 0; k < 3; k++) await new Promise((resolve) => setTimeout(resolve, 0))
+  return heapBytes()
+}
 
 /**
  * {@link measureHeap} of `build(data)` with warm code (owner decision on R2 N2, 2026-11-23): the
@@ -85,9 +107,22 @@ let measured: { destroy?: () => void } | undefined
  * state) that an earlier test may or may not have paid: without it, a scenario run alone read
  * 0.18-0.80 MB more than in file order, and one passed only in file order. The warm-up never
  * shares the measured data (`fresh()` builds new rows; their strings are released with them).
- * Measured: a second warm-up run took 0.05 MB more off the alone readings than one.
+ * Measured, alone against in file order: with 2 warm-up runs up to 0.14 MB apart (the median of
+ * 3 runs each; 0.19 MB between single runs), with 3 up to 0.17, with 5 up to 0.09 (0.09): the
+ * code a scenario uses is still being compiled in its third and fourth run.
+ *
+ * R3 M3: a warm-up alone hides what only the most recent table keeps. State that every new table
+ * replaces would be in the baseline, left by the last warm table, and the measured table would
+ * only swap it. So:
+ * - the scenario runs once more, on {@link SMALL_ROWS} rows of `fresh()`, right before the
+ *   baseline: what the most recent table keeps is then that small table's, and the reading counts
+ *   the measured table's in full, like anything else it keeps;
+ * - the baseline may exceed the reading taken before the warm-up by at most
+ *   {@link WARM_RESIDUAL_MB}: more means that destroyed tables leave state behind.
+ * State of a fixed size that each table replaces is in neither (the small table has it too): the
+ * first table of a process shows it, first-table.budget.test.ts.
  */
-export async function measureWarm<D, V>(
+export async function measureWarm<D extends readonly unknown[], V>(
   data: D,
   fresh: () => D,
   build: (data: D) => V | Promise<V>,
@@ -96,20 +131,30 @@ export async function measureWarm<D, V>(
   // keeps a table for up to 300 ms, into this scenario's reading.
   measured?.destroy?.()
   measured = undefined
+  // In a frame of its own that returns nothing (a suspended frame keeps the values it awaited),
+  // and destroyed (that cancels the debounce timer).
+  const run = async (rows: D) => {
+    ;((await build(rows)) as { destroy?: () => void }).destroy?.()
+  }
+  const cold = await settledHeap()
   for (let k = 0; k < WARM_RUNS; k++) {
-    // In a frame of its own that returns nothing (a suspended frame keeps the values it awaited),
-    // and destroyed (that cancels the debounce timer).
-    await (async () => {
-      ;((await build(fresh())) as { destroy?: () => void }).destroy?.()
-    })()
+    await run(fresh())
     heapBytes()
   }
-  // A search that has settled still holds its table until its scheduled callbacks have run (a
-  // 'name 99' warm-up kept 10 MB to the baseline): let them run first.
-  for (let k = 0; k < 3; k++) await new Promise((resolve) => setTimeout(resolve, 0))
-  const r = await measureHeap(async () => build(data))
-  measured = r.value as { destroy?: () => void }
-  return r
+  await run(fresh().slice(0, SMALL_ROWS) as unknown as D)
+  const before = await settledHeap()
+  const residual = (before - cold) / MB
+  const value = await build(data)
+  const mb = (heapBytes() - before) / MB
+  measured = value as { destroy?: () => void }
+  console.info(`[warm residual] ${residual.toFixed(2)} MB`)
+  if (residual > WARM_RESIDUAL_MB) {
+    throw new Error(
+      `the warm-up left ${residual.toFixed(2)} MB behind (at most ${WARM_RESIDUAL_MB} MB): ` +
+        'destroyed tables keep state',
+    )
+  }
+  return { mb, value }
 }
 
 // --- CPU throttling and long tasks --------------------------------------------------------------
