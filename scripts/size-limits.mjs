@@ -75,7 +75,8 @@ export default [
     // 2.3.0 (#136 / #135 finished sliced jobs): 25,235 B, within the ratchet.
     // 2.3.0 #135 memory reductions (collation ranks at the narrowest width, ranks from 1, no distinct-string array in the rank state, one folded string per distinct `contains` cell text; owner rule, trimmed +220 -> +122 B first): 25,235 -> 25,357 B (+122 B) -> 25 KB.
     // 2.3.0 R2 N3-N5 (a sort reads collation ranks as one Float64Array copy; `contains` shares folded strings past 1,024 texts, repeats read from 1,024 sampled rows; a cleared `contains` filter drops its folded cells; owner rule, trimmed first: keptBytes in one try, a shorter repeat sample, no try/finally): 25,357 -> 25,536 B (+179 B), within the 25 KB above (24.75 KB, the limit before 2.3.0, could not be restored).
-    limit: 25 * KB,
+    // 2.3.0 R3 (speed back without the memory: a single-column sort reads collation ranks where they are, +108 B, 73 B of them for counting them itself; a `contains` filter over a repeating column keeps an id per row into its distinct folded texts and matches each text once per keystroke, a filter that is off holds its folded cells weakly, two small loops that V8 compiles within a keystroke, +274 B, 22 B of them for the fold that skips `normalize` where it cannot change the text; owner rule for a measured speed and memory win, trimmed first: the counting inside sortIntKeys instead of a sort function of its own, no conversion between the two shapes, the cells held by the feature's last run instead of a list of columns): 25,536 -> 25,918 B (+382 B) -> 25.5 KB.
+    limit: 25.5 * KB,
   },
   {
     name: '@datakable/core: createTable + columnFilters + sorting + pagination + search',
@@ -103,7 +104,8 @@ export default [
     // 2.3.0 #136 ex-search 2.2.0 (its dictionaries of repeating keys counted in the word-index allowance; whole-value matching with an engine per call over that call's rows; owner rule; first version +111 B, trimmed to +73 B, then +50 B for the per-call engine, which took 4 ms off a narrowed keystroke): 29,357 -> 29,480 B (+123 B) -> 29 KB.
     // 2.3.0 #135 finished sliced jobs: 29,500 B. #135 memory reductions (as core without search) + R F2 (an unknown `_dicts` shape counted as Infinity): 29,500 -> 29,669 B (+169 B), within the ratchet.
     // 2.3.0 R2 N3-N5 (a sort reads collation ranks as one Float64Array copy; `contains` shares folded strings past 1,024 texts, repeats read from 1,024 sampled rows; a cleared `contains` filter drops its folded cells; owner rule, trimmed first: keptBytes in one try, a shorter repeat sample, no try/finally): 29,669 -> 29,829 B (+160 B) -> 29.25 KB.
-    limit: 29.25 * KB,
+    // 2.3.0 R3 (as core without search: ranks counted where they are, `contains` ids and weakly held folded cells; owner rule, trimmed first): 29,829 -> 30,240 B (+411 B) -> 29.75 KB.
+    limit: 29.75 * KB,
   },
   {
     name: 'datakable: createTable (default preset)',
@@ -130,7 +132,8 @@ export default [
     // 2.3.0 #136 ex-search 2.2.0 (as core + search; owner rule, trimmed first, as core + search): 29,687 -> 29,795 B (+108 B) -> 29.25 KB.
     // 2.3.0 #135 finished sliced jobs: 29,815 B. #135 memory reductions + R F2 (as core + search; owner rule, trimmed first): 29,815 -> 29,976 B (+161 B) -> 29.5 KB.
     // 2.3.0 R2 N3-N5 (as core + search): 29,976 -> 30,150 B (+174 B), within the 29.5 KB above (29.25 KB, the limit before 2.3.0, could not be restored).
-    limit: 29.5 * KB,
+    // 2.3.0 R3 (as core without search; owner rule, trimmed first): 30,150 -> 30,540 B (+390 B) -> 30 KB.
+    limit: 30 * KB,
   },
   {
     name: 'datakable/react: useDataTable (default preset + react hook)',
@@ -162,7 +165,8 @@ export default [
     // 2.3.0 #136 ex-search 2.2.0 (as core + search; owner rule, trimmed first, as core + search): 31,420 -> 31,524 B (+104 B) -> 31 KB.
     // 2.3.0 #135 finished sliced jobs: 31,543 B. #135 memory reductions + R F2 (as core + search): 31,543 -> 31,711 B (+168 B), within the ratchet.
     // 2.3.0 R2 N3-N5 (as core + search): 31,711 -> 31,879 B (+168 B) -> 31.25 KB.
-    limit: 31.25 * KB,
+    // 2.3.0 R3 (as core without search; owner rule, trimmed first): 31,879 -> 32,289 B (+410 B) -> 31.75 KB.
+    limit: 31.75 * KB,
   },
   {
     name: 'datakable/react: DataTable (default preset + <DataTable />)',
@@ -194,6 +198,7 @@ export default [
     // 2.3.0 #136 ex-search 2.2.0 (as core + search), within the ratchet: 35,425 -> 35,541 B (+116 B).
     // 2.3.0 #135 finished sliced jobs: 35,560 B. #135 memory reductions + R F2 (as core + search; owner rule, trimmed first): 35,560 -> 35,717 B (+157 B) -> 35 KB.
     // 2.3.0 R2 N3-N5 (as core + search): 35,717 -> 35,883 B (+166 B) -> 35.25 KB (34.75 KB, the limit before 2.3.0, could not be restored).
-    limit: 35.25 * KB,
+    // 2.3.0 R3 (as core without search; owner rule, trimmed first): 35,883 -> 36,276 B (+393 B) -> 35.5 KB.
+    limit: 35.5 * KB,
   },
 ]
