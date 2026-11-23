@@ -428,23 +428,23 @@ type Dict = { readonly ids: ArrayBufferView; readonly texts: readonly (string | 
  * word-index.gc.test.ts.
  */
 export const keptBytes = (engine: ExSearch<Item>, counted: readonly number[]): number => {
-  let dicts: unknown
   try {
-    dicts = (engine as unknown as { _dicts?: unknown })._dicts
-  } catch {}
-  return counted.reduce((sum, c, k) => {
-    // `null`: no dictionary; `0`: not known (no `_dicts` array).
-    const d =
-      k && dicts !== null ? (Array.isArray(dicts) ? (dicts[k - 1] as Dict | null) : 0) : null
-    return (
-      sum +
-      (d === null
-        ? c
-        : d && ArrayBuffer.isView(d.ids) && Array.isArray(d.texts)
-          ? d.ids.byteLength + 48 * d.texts.length + 2 * d.texts.join('').length
-          : Number.POSITIVE_INFINITY)
-    )
-  }, 0)
+    const dicts = (engine as unknown as { _dicts?: readonly (Dict | null)[] | null })._dicts
+    return counted.reduce((sum, c, k) => {
+      // `null`: no dictionary (`counted[0]` is the engine's own); not an array: throws or reshaped.
+      const d = k && dicts !== null ? (dicts as readonly (Dict | null)[])[k - 1] : null
+      return (
+        sum +
+        (d === null
+          ? c
+          : d && ArrayBuffer.isView(d.ids) && Array.isArray(d.texts)
+            ? d.ids.byteLength + 48 * d.texts.length + 2 * d.texts.join('').length
+            : Number.POSITIVE_INFINITY)
+      )
+    }, 0)
+  } catch {
+    return Number.POSITIVE_INFINITY
+  }
 }
 
 function exSearchMatcher(
