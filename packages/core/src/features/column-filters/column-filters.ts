@@ -15,6 +15,7 @@ import {
   BAD,
   type Compiled,
   compile,
+  dropFolded,
   MATCH,
   NO,
   type Outcome,
@@ -158,6 +159,8 @@ function filterRows(
   indices: Uint32Array,
   state: Readonly<Record<string, unknown>> | undefined,
   ctx: RowModelContext,
+  /** Gets the values of every column an active `contains` filter read (their folded cells). */
+  used: ColumnValues[],
 ): Uint32Array {
   if (!state || typeof state !== 'object') return indices
   let out: Uint32Array | undefined
@@ -193,6 +196,7 @@ function filterRows(
       })
       return new Uint32Array(0)
     }
+    if ((filter as RawFilter).type === 'contains') used.push(values)
     const src = out ?? indices
     out ??= new Uint32Array(indices.length)
     failures.reset()
@@ -239,6 +243,11 @@ const fixSlice = (s: unknown): SliceFix<ColumnFiltersState<unknown>> | undefined
 export const columnFilters = (opts: ColumnFiltersOptions = {}) => {
   // Dev only (§9.3): production reads a malformed slice as no filters and stays cheap.
   const guard = DEV ? sliceGuard('columnFilters', fixSlice) : undefined
+  /**
+   * The columns whose folded cells the last run read (R2 N5): a run drops those of a column whose
+   * `contains` filter was cleared or replaced (0.8 MB per 100k rows, more for distinct texts).
+   */
+  let held: ColumnValues[] = []
   return defineFeature<'columnFilters', ColumnFiltersTypes>({
     name: 'columnFilters',
     stage: 'filter',
@@ -272,6 +281,14 @@ export const columnFilters = (opts: ColumnFiltersOptions = {}) => {
         },
       }
     },
-    rowModel: filterRows,
+    rowModel: (indices, state, ctx) => {
+      const used: ColumnValues[] = []
+      try {
+        return filterRows(indices, state, ctx, used)
+      } finally {
+        for (const v of held) if (!used.includes(v)) dropFolded(v)
+        held = used
+      }
+    },
   })
 }

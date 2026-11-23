@@ -56,6 +56,9 @@ const fold = (s: string) => s.toLowerCase().normalize('NFC')
  */
 const folded = new WeakMap<ColumnValues, (string | undefined)[]>()
 
+/** Drops the folded cells of `values` (R2 N5: a cleared `contains` filter kept them). */
+export const dropFolded = (values: ColumnValues) => folded.delete(values)
+
 function foldedFor(values: ColumnValues): (string | undefined)[] {
   let f = folded.get(values)
   if (!f) {
@@ -98,20 +101,72 @@ function equals(fv: unknown): Compiled {
   }
 }
 
+/** Cells {@link repeats} reads. */
+const SAMPLE = 1024
+
 /**
- * Distinct cell texts whose folded string a `contains` run shares (#135): a column of categories
- * kept one folded copy per row (2.3 MB at 100k rows). Past this many the run stops looking: a
- * column of distinct texts pays for at most this many lookups.
+ * Whether the texts of `values` repeat enough to share their folded strings (R2 N4): 16 or more
+ * repeats among the cells of {@link SAMPLE} distinct rows, drawn pseudo-randomly with a fixed seed
+ * (evenly spaced rows can step in phase with a periodic column and see no repeat): about 32,000
+ * distinct texts or fewer. Read from the whole column, so the order of the rows does not matter;
+ * a column of distinct texts pays these reads, not a lookup per row.
  */
-const SHARED = 1024
+function repeats(values: ColumnValues): boolean {
+  const n = values.length
+  const rows = new Set<number>()
+  const texts = new Set<unknown>()
+  let x = 0x9e3779b9
+  let k = 0
+  while (rows.size < Math.min(SAMPLE, n)) {
+    // xorshift32
+    x ^= x << 13
+    x ^= x >>> 17
+    x ^= x << 5
+    const r = (x >>> 0) % n
+    if (rows.has(r)) continue
+    rows.add(r)
+    const v = values[r]
+    if (typeof v === 'string') {
+      texts.add(v)
+      k++
+    }
+  }
+  return k - texts.size >= 16
+}
+
+/**
+ * Distinct cell texts a `contains` run remembers (#135): a column of categories kept one folded
+ * copy per row (2.3 MB at 100k rows). Past this many, the texts remembered stay shared and the
+ * others are folded per row.
+ */
+const SHARED = 16_384
+
+/** One `contains` run's shared folded strings: undecided, none, or cell text → folded string. */
+type Shared = { map?: Map<string, string> | false }
+
+/**
+ * The folded string of cell text `e`, one per distinct text when the column repeats (R2 N4).
+ * Module-level, not a closure of the run: the per-cell test stays as small as a plain fold (a
+ * later keystroke over folded cells ran 0.3 ms slower at 100k rows with the closure).
+ */
+function foldShared(e: string, values: ColumnValues, run: Shared): string {
+  if (run.map === undefined) run.map = repeats(values) && new Map()
+  const map = run.map
+  let s = map ? map.get(e) : undefined
+  if (s === undefined) {
+    s = fold(e)
+    if (map && map.size < SHARED) map.set(e, s)
+  }
+  return s
+}
 
 function contains(fv: unknown, values: ColumnValues): Compiled {
   if (empty(fv)) return OFF
   if (typeof fv !== 'string') return bad('contains', 'string', fv)
   const needle = fold(fv)
   const cache = foldedFor(values)
-  /** Cell text → its folded string, for the cells this run folds (dropped with the run). */
-  let shared: Map<string, string> | undefined = new Map()
+  /** Dropped with the run. */
+  const run: Shared = {}
   return {
     kind: 'test',
     expected: 'string',
@@ -122,14 +177,7 @@ function contains(fv: unknown, values: ColumnValues): Compiled {
       else {
         s = cache[r]
         if (s === undefined) {
-          s = shared?.get(e)
-          if (s === undefined) {
-            s = fold(e)
-            if (shared) {
-              if (shared.size < SHARED) shared.set(e, s)
-              else shared = undefined
-            }
-          }
+          s = foldShared(e, values, run)
           cache[r] = s
         }
       }
