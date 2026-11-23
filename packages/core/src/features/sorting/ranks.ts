@@ -208,12 +208,13 @@ export function* collationRanks(
     }
     if (g < m && used[g]) remap[g] = ++rank
   }
-  // Ranks 1..size at the narrowest width, 0 for a missing value.
+  // Ranks 1..size, 0 for a missing value, then at the narrowest width: one copy, not a loop that
+  // writes into each width (R2 N3: the next width deoptimized it).
   const size = rank
-  const ranks = new (size < 256 ? Uint8Array : size < 65_536 ? Uint16Array : Uint32Array)(n)
   for (let r = 0; r < n; r++) {
     const k = out[r] as number
-    if (k !== MISSING) ranks[r] = remap[k] as number
+    out[r] = k === MISSING ? 0 : (remap[k] as number)
   }
+  const ranks = size < 256 ? new Uint8Array(out) : size < 65_536 ? new Uint16Array(out) : out
   return { ranks, state: { values, ranks, size } }
 }
