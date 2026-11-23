@@ -1,10 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PROBE, type Releasable } from '../../pipeline/release'
 import { createTable } from '../../table/create-table'
 import { columnFilters } from './index'
 
 // #135: a `contains` filter keeps the folded text of each cell (lower case, NFC) so that typing
 // folds each cell once. Equal cell texts share one folded string (it was one per row: 2.3 MB at
 // 100k rows of six cities); the matches are the same.
+//
+// R3 (2.3.0): a column whose texts repeat keeps an id per row (1, 2 or 4 bytes by the number of
+// distinct texts) into its distinct folded strings, instead of a pointer per row; a keystroke
+// matches each distinct string once. A column of mostly distinct texts keeps one string per row
+// as before.
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -37,12 +43,16 @@ const ids = (t: { getRowModel(): { rows: readonly { original: unknown }[] } }) =
 const table = (data: R[]) =>
   createTable({ data, rowKey: 'id', features: [columnFilters()], onDiagnostic() {} })
 
-/** Counts String#toLowerCase calls (one per folded text). */
+/**
+ * Counts String#toLowerCase calls (one per folded text). Not those on a diagnostic's code: a run
+ * that takes over 50 ms on a busy machine reports DK_PERF_HINT, and its docs link lower-cases the
+ * code (seen once in a full parallel run: one call more over 131k rows).
+ */
 function countFolds() {
   const real = String.prototype.toLowerCase
   const count = { calls: 0 }
   vi.spyOn(String.prototype, 'toLowerCase').mockImplementation(function (this: string) {
-    count.calls++
+    if (!String(this).startsWith('DK_')) count.calls++
     return real.call(this)
   })
   return count
@@ -183,9 +193,9 @@ describe('contains: equal cell texts share one folded string (#135)', () => {
 })
 
 // R2 N4 (2.3.0): the sharing stopped completely after the 1,024th distinct text (a column of
-// 1,025 texts kept one folded string per row). Whether a column repeats is read from 1,024 evenly
-// spaced cells, whatever the row order; up to 16,384 texts are remembered per run, and past that
-// the remembered ones stay shared.
+// 1,025 texts kept one folded string per row). Whether a column repeats is read from 1,024 cells
+// at pseudo-random rows, whatever the row order; R3: a repeating column then gives every text an
+// id (it remembered 16,384 texts per run).
 describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
   /** `rows` rows over `d` distinct texts, each cell a separate string, the texts interleaved. */
   const spread = (rows: number, d: number): R[] =>
@@ -204,29 +214,108 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
     })
   }
 
-  it('past 16,384 remembered texts the remembered ones stay shared; matches unchanged', () => {
-    // 20,000 texts over 60,000 rows in a seeded random order (3 rows per text on average).
+  it('20,000 texts over 60,000 rows in a random order: one fold per text (was 16,384 shared)', () => {
+    // 3 rows per text on average, seeded.
     const next = rng(4)
     const data = Array.from({ length: 60_000 }, (_, i) => ({
       id: i,
       c: `City ${Math.floor(next() * 20_000)} Xy`,
     }))
     const want = data.filter((r) => matches(r.c, 'ty 19')).map((r) => r.id)
-    // The first 16,384 distinct texts in row order are folded once, every other row once.
-    const kept = new Set<unknown>()
-    let folds = 1
-    for (const r of data) {
-      if (kept.has(r.c)) continue
-      if (kept.size < 16_384) kept.add(r.c)
-      folds++
-    }
+    const distinct = new Set(data.map((r) => r.c)).size
     const t = table(data)
     const count = countFolds()
     t.setColumnFilter('c', { type: 'contains', value: 'ty 19' })
     const got = ids(t)
-    expect(count.calls).toBe(folds)
-    expect(folds).toBeLessThan(40_000)
+    expect(distinct).toBeGreaterThan(16_384)
+    expect(count.calls).toBe(distinct + 1)
     expect(got).toEqual(want)
+  })
+
+  it('ids from one byte to two at the 256th text, in the middle of a run: matches unchanged', () => {
+    for (const d of [255, 256, 257, 300]) {
+      const data = spread(12_000, d)
+      const needles = ['y 1', 'city 25', 'xy', 'zz']
+      const want = needles.map((q) => data.filter((r) => matches(r.c, q)).map((r) => r.id))
+      const t = table(data)
+      const count = countFolds()
+      needles.forEach((q, k) => {
+        t.setColumnFilter('c', { type: 'contains', value: q })
+        expect(ids(t)).toEqual(want[k])
+      })
+      expect(count.calls).toBe(d + 4)
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('more than 65,535 texts in a repeating column: ids of four bytes, still one fold per text', () => {
+    // Half the rows hold one text (the sample sees repeats), the others 70,000 distinct ones.
+    const data = Array.from({ length: 140_000 }, (_, i) => ({
+      id: i,
+      c: i % 2 ? `Mail${i}@Example.com` : 'Same Text',
+    }))
+    const needles = ['l1', 'l13', 'same', 'E T', '@example', 'zz']
+    const want = needles.map((q) => data.filter((r) => matches(r.c, q)).map((r) => r.id))
+    const t = table(data)
+    const count = countFolds()
+    t.setColumnFilter('c', { type: 'contains', value: 'l1' })
+    expect(ids(t)).toEqual(want[0])
+    expect(count.calls).toBe(70_001 + 1)
+    // The next keystrokes (the first one again too) read the ids: the needle is folded, no cell.
+    count.calls = 0
+    needles.forEach((q, k) => {
+      t.setColumnFilter('c', { type: 'contains', value: q })
+      expect(ids(t)).toEqual(want[k])
+    })
+    expect(count.calls).toBe(needles.length)
+  })
+
+  it('the id widths, each crossed in the middle of a run: 255 / 256 and 65,535 / 65,536 texts', () => {
+    for (const d of [65_534, 65_535, 65_536, 65_537]) {
+      // Every other row one text (the sample sees repeats), the rest `d - 1` texts twice over:
+      // the 256th and the 65,536th text arrive in the middle of the first run.
+      const data = Array.from({ length: 4 * (d - 1) }, (_, i) => ({
+        id: i,
+        c: i % 2 ? `City ${(i >> 1) % (d - 1)} Xy` : 'Same City Xy',
+      }))
+      const needles = ['y 1', 'city 6553', 'xy', 'zz']
+      const want = needles.map((q) => data.filter((r) => matches(r.c, q)).map((r) => r.id))
+      const t = table(data)
+      const count = countFolds()
+      needles.forEach((q, k) => {
+        t.setColumnFilter('c', { type: 'contains', value: q })
+        expect(ids(t)).toEqual(want[k])
+      })
+      expect(count.calls).toBe(d + 4)
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('rows a filter in front hid are folded when they arrive: the same rows either way', () => {
+    type Q = { id: number; n: number; c: unknown }
+    const data: Q[] = Array.from({ length: 12_000 }, (_, i) => ({
+      id: i,
+      n: i % 10,
+      c: i % 97 === 0 ? null : i % 89 === 0 ? 5 : `City ${(i * 7919) % 400} Xy`,
+    }))
+    const want = (q: string, max: number) =>
+      data.filter((r) => r.n <= max && matches(r.c, q)).map((r) => r.id)
+    const w = [want('y 3', 2), want('y 3', 7), want('y 39', 7), want('y 39', 9)]
+    const t = createTable({ data, rowKey: 'id', features: [columnFilters()], onDiagnostic() {} })
+    const count = countFolds()
+    t.setColumnFilter('n', { type: 'range', value: { max: 2 } })
+    t.setColumnFilter('c', { type: 'contains', value: 'y 3' })
+    expect(ids(t)).toEqual(w[0])
+    expect(count.calls).toBeLessThanOrEqual(400 + 1)
+    t.setColumnFilter('n', { type: 'range', value: { max: 7 } })
+    expect(ids(t)).toEqual(w[1])
+    t.setColumnFilter('c', { type: 'contains', value: 'y 39' })
+    expect(ids(t)).toEqual(w[2])
+    t.setColumnFilter('n', undefined as never)
+    expect(ids(t)).toEqual(w[3])
+    // A run gives ids to the texts of the rows it meets for the first time: at most one fold per
+    // text per run (plus each needle), never one per row.
+    expect(count.calls).toBeLessThanOrEqual(3 * 400 + 4)
   })
 
   it('a column of distinct texts (no repeats among the sampled cells) folds each row once', () => {
@@ -246,44 +335,176 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
 })
 
 // R2 N5 (2.3.0): a cleared `contains` filter kept its column's folded cells (0.8 MB per 100k rows
-// plus one folded string per distinct text). A run drops the folded cells of every column no
-// active `contains` filter reads; applying the filter again folds the cells again, same rows.
-describe('contains: a cleared or replaced filter drops its folded cells (R2 N5)', () => {
+// plus one folded string per distinct text), and FIX2 dropped them in the run that found the
+// filter gone. R3 M4: applying the filter again then folded every cell again (7.5 ms for 100k
+// distinct texts, 2.6 ms for six cities, instead of 1.2 and 1.8). Now a filter that is off holds
+// its folded cells weakly: a full garbage collection frees them (contains.gc.test.ts), and until
+// one runs the filter typed back finds them. Within one task they are always found (a WeakRef
+// keeps its target to the end of the task that made it), which is what these tests rely on.
+describe('contains: a cleared or replaced filter finds its folded cells again (R2 N5, R3 M4)', () => {
   const data = Array.from({ length: 6_000 }, (_, i) => ({
     id: i,
     c: `${['Bangkok', 'São Paulo', 'Zürich'][i % 3]} ${i}`,
   }))
+  const cities = Array.from({ length: 6_000 }, (_, i) => ({
+    id: i,
+    c: `${['Bang', 'São ', 'Zü'][i % 3]}${['kok', 'Paulo', 'rich'][i % 3]}`,
+  }))
 
-  it('set -> clear -> set folds again and matches the same rows', () => {
-    const want = data.filter((r) => matches(r.c, 'ban')).map((r) => r.id)
-    const t = table(data)
-    const count = countFolds()
+  for (const [name, rows, folds] of [
+    ['distinct texts (a string per row)', data, 6_000],
+    ['three cities (ids)', cities, 3],
+  ] as const) {
+    it(`set -> clear -> set, ${name}: nothing is folded again, the same rows`, () => {
+      const want = rows.filter((r) => matches(r.c, 'ban')).map((r) => r.id)
+      const t = table(rows as R[])
+      const count = countFolds()
+      t.setColumnFilter('c', { type: 'contains', value: 'ban' })
+      expect(ids(t)).toEqual(want)
+      expect(count.calls).toBe(folds + 1)
+      t.setColumnFilter('c', undefined as never)
+      expect(ids(t)).toHaveLength(6_000)
+      count.calls = 0
+      t.setColumnFilter('c', { type: 'contains', value: 'ban' })
+      expect(ids(t)).toEqual(want)
+      // The needle only (FIX2: every cell again).
+      expect(count.calls).toBe(1)
+    })
+
+    it(`set -> '' -> set, and replaced by another kind and back, ${name}: no fold, same rows`, () => {
+      const want = rows.filter((r) => matches(r.c, 'zü')).map((r) => r.id)
+      const t = table(rows as R[])
+      const count = countFolds()
+      t.setColumnFilter('c', { type: 'contains', value: 'z' })
+      t.setColumnFilter('c', { type: 'contains', value: 'zü' })
+      expect(ids(t)).toEqual(want)
+      // The second keystroke read the folded cells.
+      expect(count.calls).toBe(folds + 2)
+      count.calls = 0
+      t.setColumnFilter('c', { type: 'contains', value: '' })
+      // (`toHaveLength` lower-cases a string of its own.)
+      expect(ids(t).length).toBe(6_000)
+      t.setColumnFilter('c', { type: 'contains', value: 'zü' })
+      expect(ids(t)).toEqual(want)
+      t.setColumnFilter('c', { type: 'equals', value: rows[2]?.c })
+      expect(ids(t)).toEqual(rows.filter((r) => r.c === rows[2]?.c).map((r) => r.id))
+      t.setColumnFilter('c', { type: 'contains', value: 'zü' })
+      expect(ids(t)).toEqual(want)
+      t.setColumnFilter('c', { type: 'contains', value: null as never })
+      t.setColumnFilter('c', { type: 'contains', value: 'zü' })
+      expect(ids(t)).toEqual(want)
+      expect(count.calls).toBe(3)
+    })
+  }
+
+  it('a new data array is folded for itself: an edited row matches by its new text', () => {
+    let rows = cities.map((r) => ({ ...r }))
+    const t = table(rows as R[])
     t.setColumnFilter('c', { type: 'contains', value: 'ban' })
-    expect(ids(t)).toEqual(want)
-    expect(count.calls).toBe(6_000 + 1)
+    expect(ids(t)).toHaveLength(2_000)
     t.setColumnFilter('c', undefined as never)
-    expect(ids(t)).toHaveLength(6_000)
-    count.calls = 0
+    ids(t)
+    // Mutated in place, passed in a new array.
+    rows = rows.slice()
+    ;(rows[1] as { c: string }).c = 'Urban'
+    ;(rows[0] as { c: string }).c = 'Hanoi'
+    t.setOptions({ data: rows as R[] })
     t.setColumnFilter('c', { type: 'contains', value: 'ban' })
-    expect(ids(t)).toEqual(want)
-    expect(count.calls).toBe(6_000 + 1)
+    expect(ids(t)).toEqual(rows.filter((r) => matches(r.c, 'ban')).map((r) => r.id))
+    expect(ids(t).slice(0, 2)).toEqual([1, 3])
   })
 
-  it('a contains filter replaced by another kind drops the folded cells; a keystroke keeps them', () => {
-    const want = data.filter((r) => matches(r.c, 'zü')).map((r) => r.id)
-    const t = table(data)
-    const count = countFolds()
-    t.setColumnFilter('c', { type: 'contains', value: 'z' })
+  it('cells that are not strings: the same matches and the same report, with ids or per row', () => {
+    type Q = { id: number; c: unknown }
+    // A number, a boolean, an array of texts, an array with a number, null, undefined, NaN.
+    const odd = (i: number): unknown =>
+      [7, true, ['x', 'Ban'], ['zz', 3], null, undefined, Number.NaN][i % 7]
+    const repeating: Q[] = Array.from({ length: 6_000 }, (_, i) => ({
+      id: i,
+      c:
+        i % 10 === 0
+          ? odd(i / 10)
+          : `${['Bang', 'São ', 'Zü'][i % 3]}${['kok', 'Paulo', 'rich'][i % 3]}`,
+    }))
+    const distinct: Q[] = repeating.map((r) => ({
+      id: r.id,
+      c: typeof r.c === 'string' ? `${r.c} ${r.id}` : r.c,
+    }))
+    for (const rows of [repeating, distinct]) {
+      // Cells of a wrong type, in row order: a whole cell that is no string (null, undefined and
+      // NaN are absent, not wrong), or an array with such an element and no matching one.
+      const wrong = rows.filter((r) =>
+        Array.isArray(r.c)
+          ? r.c.some((e) => typeof e !== 'string')
+          : typeof r.c === 'number'
+            ? !Number.isNaN(r.c)
+            : r.c === true,
+      )
+      const seen: { code: string; details: unknown }[] = []
+      const t = createTable({
+        data: rows,
+        rowKey: 'id',
+        features: [columnFilters()],
+        onDiagnostic: (d) => seen.push(d),
+      })
+      // Three keystrokes: every run counts the wrong cells again, folded or not (the table
+      // reports a column once per data array, with the latest count).
+      for (const q of ['b', 'ba', 'ban']) {
+        t.setColumnFilter('c', { type: 'contains', value: q })
+        expect(ids(t)).toEqual(rows.filter((r) => matches(r.c, q)).map((r) => r.id))
+        // A cold table reports this run alone.
+        const cold: { code: string; details: unknown }[] = []
+        const c = createTable({
+          data: rows,
+          rowKey: 'id',
+          features: [columnFilters()],
+          onDiagnostic: (d) => cold.push(d),
+        })
+        c.setColumnFilter('c', { type: 'contains', value: q })
+        expect(ids(c)).toEqual(ids(t))
+        expect(cold).toHaveLength(1)
+        expect(cold[0]?.details).toMatchObject({
+          column: 'c',
+          filter: 'contains',
+          source: 'cell',
+          expected: 'string',
+          received: 'number',
+          count: wrong.length,
+        })
+        const sample = (cold[0] as { details: { rows: number[] } }).details.rows
+        expect(sample).toEqual(wrong.slice(0, sample.length).map((r) => r.id))
+      }
+      // The warm table: one report, aggregated over its three runs.
+      expect(seen).toHaveLength(1)
+      expect(seen[0]?.details).toMatchObject({ received: 'number', count: wrong.length })
+      expect(t.getDiagnostics()[0]?.context.occurrences.count).toBe(3)
+    }
+  })
+
+  it('the feature holds the folded cells of its last run only; a destroyed table none (#98)', () => {
+    const f = columnFilters()
+    const held = () =>
+      ((f as Releasable)[PROBE] as () => { held: unknown[] })().held.filter(Boolean)
+    const t = createTable({ data: cities, rowKey: 'id', features: [f], onDiagnostic() {} })
+    t.setColumnFilter('c', { type: 'contains', value: 'ban' })
+    expect(ids(t).length).toBe(2_000)
+    expect(held()).toHaveLength(1)
+    const folds = held()[0]
+    // An empty value keeps the ids; a keystroke the same object; another kind or no filter none.
+    t.setColumnFilter('c', { type: 'contains', value: '' })
+    t.getRowModel()
+    expect(held()).toEqual([folds])
     t.setColumnFilter('c', { type: 'contains', value: 'zü' })
-    expect(ids(t)).toEqual(want)
-    // The second keystroke read the folded cells.
-    expect(count.calls).toBe(6_000 + 2)
-    t.setColumnFilter('c', { type: 'equals', value: 'Zürich 2' })
-    expect(ids(t)).toEqual([2])
-    count.calls = 0
+    t.getRowModel()
+    expect(held()[0]).toBe(folds)
+    t.setColumnFilter('c', { type: 'equals', value: 'Bangkok' })
+    t.getRowModel()
+    expect(held()).toEqual([])
     t.setColumnFilter('c', { type: 'contains', value: 'zü' })
-    expect(ids(t)).toEqual(want)
-    expect(count.calls).toBe(6_000 + 1)
+    t.getRowModel()
+    expect(held()).toHaveLength(1)
+    t.destroy()
+    expect(held()).toEqual([])
   })
 
   it('randomised set / clear / replace sequences on two columns: as a cold table', () => {

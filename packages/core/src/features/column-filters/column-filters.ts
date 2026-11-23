@@ -8,6 +8,7 @@ import type { RowModelContext } from '../../feature/types'
 import { CellFailures } from '../../intercept/cell-batch'
 import { errorName } from '../../intercept/classify'
 import { boundaryDiagnostics } from '../../intercept/codes'
+import { PROBE, RELEASE, type Releasable } from '../../pipeline/release'
 import type { ColumnValues } from '../../pipeline/types'
 import { type DataMode, modeOption } from '../../source/mode'
 import { columnFiltersDiagnostics } from './codes'
@@ -15,7 +16,6 @@ import {
   BAD,
   type Compiled,
   compile,
-  dropFolded,
   MATCH,
   NO,
   type Outcome,
@@ -106,6 +106,18 @@ function apply(
     return k
   }
   const test = c.test
+  /** One cell: whether it matches; a wrong type is recorded. */
+  const cell = (v: unknown, r: number): boolean => {
+    if (absent(v)) return false
+    const o = testCell(test, v, r)
+    if (o === BAD) {
+      if (failures.count === 0) first.type = typeName(v)
+      failures.add(r, undefined)
+    }
+    return o === MATCH
+  }
+  // `contains` reads its folded cells in a loop of its own; the cells it cannot take come here.
+  if (c.run) return c.run(rows, n, out, cell)
   for (let i = 0; i < n; i++) {
     const r = rows[i] as number
     const v = values[r]
@@ -159,8 +171,8 @@ function filterRows(
   indices: Uint32Array,
   state: Readonly<Record<string, unknown>> | undefined,
   ctx: RowModelContext,
-  /** Gets the values of every column an active `contains` filter read (their folded cells). */
-  used: ColumnValues[],
+  /** Gets what the filters of the run keep (`Compiled.keep`: the folded cells of `contains`). */
+  used: unknown[],
 ): Uint32Array {
   if (!state || typeof state !== 'object') return indices
   let out: Uint32Array | undefined
@@ -181,6 +193,7 @@ function filterRows(
       continue
     }
     const c = compile(filter, values)
+    used.push((c as { keep?: unknown }).keep)
     if (c.kind === 'off') continue
     const index = columnIndex(ctx.columns, id)
     if (c.kind === 'bad') {
@@ -196,7 +209,6 @@ function filterRows(
       })
       return new Uint32Array(0)
     }
-    if ((filter as RawFilter).type === 'contains') used.push(values)
     const src = out ?? indices
     out ??= new Uint32Array(indices.length)
     failures.reset()
@@ -244,11 +256,11 @@ export const columnFilters = (opts: ColumnFiltersOptions = {}) => {
   // Dev only (§9.3): production reads a malformed slice as no filters and stays cheap.
   const guard = DEV ? sliceGuard('columnFilters', fixSlice) : undefined
   /**
-   * The columns whose folded cells the last run read (R2 N5): a run drops those of a column whose
-   * `contains` filter was cleared or replaced (0.8 MB per 100k rows, more for distinct texts).
+   * What the filters of the last run keep: a `contains` filter's folded cells (match.ts), held
+   * here until a run without that filter (R2 N5, R3 M4).
    */
-  let held: ColumnValues[] = []
-  return defineFeature<'columnFilters', ColumnFiltersTypes>({
+  let held: unknown[] = []
+  const feature = defineFeature<'columnFilters', ColumnFiltersTypes>({
     name: 'columnFilters',
     stage: 'filter',
     mode: opts.mode ?? 'client',
@@ -282,11 +294,16 @@ export const columnFilters = (opts: ColumnFiltersOptions = {}) => {
       }
     },
     rowModel: (indices, state, ctx) => {
-      const used: ColumnValues[] = []
+      const used: unknown[] = []
       const out = filterRows(indices, state, ctx, used)
-      for (const v of held) if (!used.includes(v)) dropFolded(v)
       held = used
       return out
     },
   })
+  // #98: a destroyed table lets go of them (the instance may stay referenced).
+  ;(feature as Releasable)[RELEASE] = () => {
+    held = []
+  }
+  if (DEV) (feature as Releasable)[PROBE] = () => ({ held })
+  return feature
 }

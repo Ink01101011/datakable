@@ -6,6 +6,13 @@ import { columnFilters } from './index'
 // its own forked worker with --expose-gc). N4: one folded string per distinct cell text did not
 // degrade gradually (0.94 MB at 1,024 distinct texts, 3.39 MB at 1,025). N5: a cleared filter kept
 // its folded cells (+1.55 MB at the end of the #135 (a) scenario).
+//
+// R3 M4: FIX2 freed a cleared filter's folded cells at once, and typing the filter back folded
+// 100k cells again (7.5 ms). They are now held weakly while the filter is off: a full collection
+// frees them, and until then the filter finds them. A WeakRef keeps its target to the end of the
+// task that made it, so every reading here is taken in a later task than the scenario (`kept`
+// waits for a timer; it read in the same task before). In a browser the two are always apart: a
+// filter is set in one event and cleared in another.
 type Mem = { heapUsed: number; arrayBuffers: number }
 const { process, gc } = globalThis as unknown as {
   process: { memoryUsage(): Mem }
@@ -51,38 +58,63 @@ const table = (data: R[]) =>
     onDiagnostic() {},
   })
 
+const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
 /**
- * MB kept by a table of `data` after `act` (the table alive), with the table's hits. `act` runs
- * once first on a throwaway table of `warm` (code compiled, lazily built state such as a first
- * diagnostic's catalog): the reading is what the table keeps (owner decision on R2 N2).
+ * MB kept by a table of `data` after `act` (the table alive), with the table's hits and the
+ * table. `act` runs once first on a throwaway table of `warm` (code compiled, lazily built state
+ * such as a first diagnostic's catalog): the reading is what the table keeps (owner decision on
+ * R2 N2). Read in the task after the one that ran `act` (R3 M4, above).
  */
-function kept(
+async function kept(
   data: R[],
   warm: R[],
   act: (t: ReturnType<typeof table>) => void,
-): { mb: number; hits: number } {
+): Promise<{ mb: number; hits: number; t: ReturnType<typeof table> }> {
   for (let k = 0; k < 2; k++) {
     const t = table(warm)
     t.getRowModel()
     act(t)
     t.getRowModel()
   }
+  await nextTask()
   const before = used()
   const t = table(data)
   t.getRowModel()
   act(t)
   const hits = t.getRowModel().filteredCount
+  await nextTask()
   const mb = (used() - before) / MB
   expect(t.getData()).toBe(data)
-  return { mb, hits }
+  return { mb, hits, t }
+}
+
+/**
+ * Counts String#toLowerCase calls (one per folded text) while `run` runs; not those on a
+ * diagnostic's code (a slow run reports DK_PERF_HINT, whose docs link lower-cases the code).
+ */
+function folds(run: () => void): number {
+  const real = String.prototype.toLowerCase
+  let calls = 0
+  String.prototype.toLowerCase = function (this: string) {
+    if (!String(this).startsWith('DK_')) calls++
+    return real.call(this)
+  }
+  try {
+    run()
+  } finally {
+    String.prototype.toLowerCase = real
+  }
+  return calls
 }
 
 describe('contains memory at 100k rows (R2 N4, N5)', () => {
-  it('the folded strings are shared past 1,024 distinct texts (no cliff)', () => {
+  it('the folded strings are shared past 1,024 distinct texts (no cliff)', async () => {
     const mb: Record<number, number> = {}
-    for (const d of [1_024, 1_025, 5_000, N]) {
+    // (1,024 first: the first reading of a file carries 0.38 MB that a later one does not.)
+    for (const d of [1_024, 6, 1_025, 5_000, 50_000, N]) {
       const data = rows(d)
-      const r = kept(data, rows(d), (t) =>
+      const r = await kept(data, rows(d), (t) =>
         t.setColumnFilter('c', { type: 'contains', value: 'y 1' }),
       )
       mb[d] = r.mb
@@ -93,9 +125,13 @@ describe('contains memory at 100k rows (R2 N4, N5)', () => {
     expect(mb[N] as number).toBeGreaterThan((mb[1_024] as number) + 1.5)
     expect(mb[1_025] as number).toBeLessThan((mb[1_024] as number) + 0.1)
     expect(mb[5_000] as number).toBeLessThan((mb[1_024] as number) + 0.5)
+    // R3: an id per row, not a pointer per row: one byte up to 255 texts, two beyond, and ids up
+    // to 65,535 texts (a column of 50,000 kept a string per row, as the distinct one does).
+    expect(mb[6] as number).toBeLessThan((mb[1_025] as number) - 0.05)
+    expect(mb[50_000] as number).toBeLessThan((mb[N] as number) - 1.5)
   })
 
-  it('a cleared contains filter keeps no more than a cleared equals filter', () => {
+  it('a cleared contains filter keeps no more than a cleared equals filter', async () => {
     const data = rows(N)
     const containsCleared = (t: ReturnType<typeof table>) => {
       t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
@@ -110,14 +146,170 @@ describe('contains memory at 100k rows (R2 N4, N5)', () => {
     }
     // equals, contains, equals: the first reading of a file carries 0.38 MB that a later one does
     // not, whichever scenario it is (an order effect of the harness, not a table's state).
-    const e1 = kept(data, rows(N), equalsCleared)
-    const c = kept(data, rows(N), containsCleared)
-    const e2 = kept(data, rows(N), equalsCleared)
+    const e1 = await kept(data, rows(N), equalsCleared)
+    const c = await kept(data, rows(N), containsCleared)
+    const e2 = await kept(data, rows(N), equalsCleared)
     console.info(
       `[R2 N5] cleared equals ${e1.mb.toFixed(2)} MB, cleared contains ${c.mb.toFixed(2)} MB, ` +
         `cleared equals ${e2.mb.toFixed(2)} MB`,
     )
     expect(c.hits).toBe(N)
     expect(c.mb).toBeLessThan(Math.min(e1.mb, e2.mb) + 0.1)
+    // They were collected, not merely uncounted: the filter typed back folds every cell again,
+    // and matches the same rows.
+    const again = folds(() => {
+      c.t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+      expect(c.t.getRowModel().filteredCount).toBe(
+        data.filter((x) => x.c.toLowerCase().includes('y 1')).length,
+      )
+    })
+    expect(again).toBeGreaterThanOrEqual(N + 1)
+  })
+
+  it('cleared, replaced or emptied, a repeating column: ids kept only for an empty value (R3 M4)', async () => {
+    // 5,000 texts: two bytes per row and 5,000 folded strings while the filter is on.
+    const data = rows(5_000)
+    const want = data.filter((x) => x.c.toLowerCase().includes('y 1')).length
+    const on = { type: 'contains', value: 'y 1' } as const
+    const set = (t: ReturnType<typeof table>, f: unknown) => {
+      t.setColumnFilter('c', f as never)
+      t.getRowModel()
+    }
+    const equalsCleared = (t: ReturnType<typeof table>) => {
+      set(t, { type: 'equals', value: 'City 1 XyXyXyXyXy' })
+      set(t, undefined)
+    }
+    // Twice: the first reading of a file carries 0.38 MB that a later one does not.
+    await kept(data, rows(5_000), equalsCleared)
+    const base = await kept(data, rows(5_000), equalsCleared)
+    const cleared = await kept(data, rows(5_000), (t) => {
+      set(t, on)
+      set(t, undefined)
+    })
+    const replaced = await kept(data, rows(5_000), (t) => {
+      set(t, on)
+      set(t, { type: 'equals', value: 'City 1 XyXyXyXyXy' })
+      set(t, undefined)
+    })
+    const emptied = await kept(data, rows(5_000), (t) => {
+      set(t, on)
+      set(t, { type: 'contains', value: '' })
+    })
+    console.info(
+      `[R3 M4] 5,000 texts: cleared equals ${base.mb.toFixed(2)} MB, cleared contains ` +
+        `${cleared.mb.toFixed(2)} MB, replaced ${replaced.mb.toFixed(2)} MB, ` +
+        `emptied ${emptied.mb.toFixed(2)} MB`,
+    )
+    expect(cleared.mb).toBeLessThan(base.mb + 0.1)
+    expect(replaced.mb).toBeLessThan(base.mb + 0.1)
+    // An empty value keeps the ids (0.19 MB) and their strings: typing back folds nothing, even
+    // after the collections of the reading above.
+    expect(emptied.mb).toBeLessThan(base.mb + 0.7)
+    expect(emptied.mb).toBeGreaterThan(base.mb + 0.15)
+    for (const [r, least] of [
+      [emptied, 1],
+      [cleared, 5_000 + 1],
+      [replaced, 5_000 + 1],
+    ] as const) {
+      const again = folds(() => {
+        set(r.t, on)
+        expect(r.t.getRowModel().filteredCount).toBe(want)
+      })
+      if (least === 1) expect(again).toBe(1)
+      else expect(again).toBeGreaterThanOrEqual(least)
+    }
+  })
+
+  it('an empty value lets go of strings kept per row (a column of distinct texts)', async () => {
+    const data = rows(N)
+    const equalsCleared = (t: ReturnType<typeof table>) => {
+      t.setColumnFilter('c', { type: 'equals', value: 'City 1 XyXyXyXyXy' })
+      t.getRowModel()
+      t.setColumnFilter('c', undefined as never)
+    }
+    await kept(data, rows(N), equalsCleared)
+    const base = await kept(data, rows(N), equalsCleared)
+    const emptied = await kept(data, rows(N), (t) => {
+      t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+      t.getRowModel()
+      t.setColumnFilter('c', { type: 'contains', value: '' })
+    })
+    console.info(
+      `[R3 M4] distinct texts: cleared equals ${base.mb.toFixed(2)} MB, emptied contains ` +
+        `${emptied.mb.toFixed(2)} MB`,
+    )
+    expect(emptied.hits).toBe(N)
+    expect(emptied.mb).toBeLessThan(base.mb + 0.1)
+  })
+
+  it('randomised set / clear / empty / replace with collections in between: as a cold table', async () => {
+    // Folded cells that were collected are folded again, those that were not are found: either
+    // way the rows of a table that never saw the earlier steps.
+    let seed = 2308
+    const next = () => {
+      seed = (seed + 0x6d2b79f5) >>> 0
+      let t = seed
+      t = Math.imul(t ^ (t >>> 15), t | 1)
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    }
+    const pick = <X>(xs: readonly X[]) => xs[Math.floor(next() * xs.length)] as X
+    type Q = { id: number; c: unknown; d: unknown }
+    const POOL = [
+      'Bangkok',
+      'BANGKOK',
+      'São Paulo',
+      'São Paulo',
+      'Zürich',
+      'İstanbul',
+      'Straße',
+      'น้ำ',
+    ]
+    const both = (rows: Q[]) =>
+      createTable({ data: rows, rowKey: 'id', features: [columnFilters()], onDiagnostic() {} })
+    const ids = (t: ReturnType<typeof both>) => t.getRowModel().rows.map((r) => r.original.id)
+    let checks = 0
+    let collected = 0
+    for (let run = 0; run < 4; run++) {
+      // `c`: a few texts (ids); `d`: a text per row (a string per row).
+      let rows: Q[] = Array.from({ length: 3_000 + Math.floor(next() * 3_000) }, (_, i) => ({
+        id: i,
+        c: next() < 0.05 ? null : pick(POOL),
+        d: next() < 0.05 ? [pick(POOL), 7] : `${pick(POOL)} ${i}`,
+      }))
+      const t = both(rows)
+      for (let step = 0; step < 24; step++) {
+        const col = next() < 0.5 ? 'c' : 'd'
+        const op = next()
+        if (op < 0.4) {
+          t.setColumnFilter(col, {
+            type: 'contains',
+            value: pick(['a', 'ban', 'são', 'ß', 'i̇', 'น้', '1']),
+          })
+        } else if (op < 0.6) t.setColumnFilter(col, undefined as never)
+        else if (op < 0.7) t.setColumnFilter(col, { type: 'equals', value: pick(POOL) })
+        else if (op < 0.85) t.setColumnFilter(col, { type: 'contains', value: '' })
+        else {
+          // Rows mutated in place, in a new array.
+          rows = rows.slice()
+          ;(rows[Math.floor(next() * rows.length)] as Q)[col] = pick(POOL)
+          t.setOptions({ data: rows })
+        }
+        const got = ids(t)
+        if (next() < 0.5) {
+          await nextTask()
+          gc?.()
+          collected++
+        }
+        const state = (t.getState() as { columnFilters: Record<string, unknown> }).columnFilters
+        const cold = both(rows)
+        for (const [k, f] of Object.entries(state)) cold.setColumnFilter(k as 'c', f as never)
+        expect(got).toEqual(ids(cold))
+        expect(ids(t)).toEqual(got)
+        checks++
+      }
+    }
+    expect(checks).toBe(96)
+    expect(collected).toBeGreaterThan(30)
   })
 })

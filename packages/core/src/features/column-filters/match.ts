@@ -22,9 +22,25 @@ export interface RawFilter {
 
 export type Compiled =
   /** Inactive: the step skips it. */
-  | { readonly kind: 'off' }
+  | { readonly kind: 'off'; readonly keep?: unknown }
   /** A value test with what it accepts (for `DK_FILTER_TYPE_MISMATCH`). */
-  | { readonly kind: 'test'; readonly test: Test; readonly expected: string }
+  | {
+      readonly kind: 'test'
+      readonly test: Test
+      readonly expected: string
+      /** `contains`, also when off: what the feature holds until its next run (folded cells). */
+      readonly keep?: unknown
+      /**
+       * `contains`: filters `rows[0..n)` into `out` itself and returns the count. A cell that is
+       * not a string goes to `other` (true: it matches).
+       */
+      readonly run?: (
+        rows: Uint32Array,
+        n: number,
+        out: Uint32Array,
+        other: (v: unknown, r: number) => boolean,
+      ) => number
+    }
   | {
       readonly kind: 'custom'
       readonly fn: (v: unknown, fv: unknown, row: unknown) => unknown
@@ -47,26 +63,44 @@ export const typeName = (v: unknown): string =>
 /** `undefined`, `null` and `''` leave a filter (or a range bound) inactive (§6.1). */
 const empty = (v: unknown) => v === undefined || v === null || v === ''
 
-/** Case-insensitive, NFC-normalised form for `contains` (Thai combining marks compare correctly). */
-const fold = (s: string) => s.toLowerCase().normalize('NFC')
+/** A UTF-16 code unit from U+0300: below it, every string is already in NFC. */
+const MARKS = /[\u0300-\uffff]/
 
 /**
- * Folded cell strings per column-values array: the column cache returns the same array for the same
- * data and column, so typing into a `contains` filter folds each cell once.
+ * Case-insensitive, NFC-normalised form for `contains` (Thai combining marks compare correctly).
+ * `normalize` is skipped where it cannot change the string (it took half the time of a fold).
  */
-const folded = new WeakMap<ColumnValues, (string | undefined)[]>()
-
-/** Drops the folded cells of `values` (R2 N5: a cleared `contains` filter kept them). */
-export const dropFolded = (values: ColumnValues) => folded.delete(values)
-
-function foldedFor(values: ColumnValues): (string | undefined)[] {
-  let f = folded.get(values)
-  if (!f) {
-    f = new Array<string | undefined>(values.length)
-    folded.set(values, f)
-  }
-  return f
+export const fold = (s: string) => {
+  const l = s.toLowerCase()
+  return MARKS.test(l) ? l.normalize('NFC') : l
 }
+
+/**
+ * The folded cells of one column (`contains`), in one of two shapes:
+ * - `ids` set, a column whose texts repeat ({@link repeats}): `ids[r]` is the id of row `r`'s text
+ *   (0: not folded yet; 1, 2 or 4 bytes per row by their number) and `texts[id]` its folded
+ *   string, one per distinct text. A keystroke matches each distinct text once and reads its
+ *   id per row (0.4-0.6 ms at 100k rows of six cities; a string per row took 1.0-1.8 ms and
+ *   0.8 MB of pointers);
+ * - `ids` undefined, a column of mostly distinct texts: `texts[r]` is row `r`'s folded string.
+ */
+interface Folds {
+  ids: Uint8Array | Uint16Array | Uint32Array | undefined
+  readonly texts: (string | undefined)[]
+}
+
+/**
+ * Folded cells per column-values array: the column cache returns the same array for the same data
+ * and column, so typing into a `contains` filter folds each cell once.
+ *
+ * Held weakly here; the feature holds those of the filters of its last run (`Compiled.keep`). So
+ * a filter that is cleared or replaced lets go of them: the next full garbage collection frees
+ * them (R2 N5: a cleared filter kept them), and a filter typed back before that finds them (R3
+ * M4: folding 100k distinct texts again took 7.5 ms, six cities 2.6 ms). A filter whose value is
+ * empty keeps the ids and their strings (at most 4 bytes per row), not strings per row (8 bytes
+ * per row and the strings).
+ */
+const folded = new WeakMap<ColumnValues, WeakRef<Folds>>()
 
 const isNaNValue = (v: unknown) => typeof v === 'number' && Number.isNaN(v)
 
@@ -105,12 +139,13 @@ function equals(fv: unknown): Compiled {
 const SAMPLE = 1024
 
 /**
- * Whether the texts of `values` repeat enough to share their folded strings (R2 N4): 16 or more
- * repeats (a text read again at another row) among {@link SAMPLE} cells at pseudo-random rows
- * (MINSTD, a fixed seed: evenly or golden-ratio spaced rows step in phase with a periodic column
- * and see no repeat), i.e. about 32,000 distinct texts or fewer. Read from the whole column, so
- * the order of the rows does not matter; a column of distinct texts pays these reads, not a
- * lookup per row.
+ * Whether the texts of `values` repeat enough to give them ids ({@link Folds}): 8 or more repeats
+ * (a text read again at another row) among {@link SAMPLE} cells at pseudo-random rows (MINSTD, a
+ * fixed seed: evenly or golden-ratio spaced rows step in phase with a periodic column and see no
+ * repeat). Never for a column of distinct texts. Measured on columns of 50k to 1M rows drawn at
+ * random from d texts: 95 % of them or more up to d = 40,000, half at 65,000, one in six at
+ * 100,000. Read from the whole column, so the order of the rows does not matter; a column of
+ * distinct texts pays these reads, not a lookup per row.
  */
 function repeats(values: ColumnValues): boolean {
   const at = new Map<unknown, number>()
@@ -126,44 +161,80 @@ function repeats(values: ColumnValues): boolean {
       else if (p !== r) k++
     }
   }
-  return k >= 16
+  return k >= 8
 }
 
-/**
- * Distinct cell texts a `contains` run remembers (#135): a column of categories kept one folded
- * copy per row (2.3 MB at 100k rows). Past this many, the texts remembered stay shared and the
- * others are folded per row.
- */
-const SHARED = 16_384
-
 function contains(fv: unknown, values: ColumnValues): Compiled {
-  if (empty(fv)) return OFF
+  const was = folded.get(values)?.deref()
+  if (empty(fv)) return was?.ids ? { kind: 'off', keep: was } : OFF
   if (typeof fv !== 'string') return bad('contains', 'string', fv)
   const needle = fold(fv)
-  const cache = foldedFor(values)
-  /** Cell text → its folded string when the column repeats; dropped with the run. */
-  let shared: Map<string, string> | false | undefined
+  const f: Folds =
+    was ??
+    (repeats(values)
+      ? { ids: new Uint8Array(values.length), texts: [undefined] }
+      : { ids: undefined, texts: new Array<string | undefined>(values.length) })
+  if (!was) folded.set(values, new WeakRef(f))
+  const texts = f.texts
   return {
     kind: 'test',
     expected: 'string',
-    test: (e, r) => {
-      if (typeof e !== 'string') return BAD
-      let s: string | undefined
-      if (r < 0) s = fold(e)
-      else {
-        s = cache[r]
-        if (s === undefined) {
-          if (shared === undefined) shared = repeats(values) && new Map()
-          s = shared ? shared.get(e) : undefined
-          if (s === undefined) {
-            s = fold(e)
-            if (shared && shared.size < SHARED) shared.set(e, s)
+    keep: f,
+    // A whole cell that is not a string, or an element of an array cell.
+    test: (e) => (typeof e !== 'string' ? BAD : fold(e).includes(needle) ? MATCH : NO),
+    // Two loops, each small: V8 compiles a small hot loop within a keystroke or two (the two
+    // in one took five keystrokes to reach its optimizing compiler, at 1.3 ms instead of 1.0).
+    run: f.ids
+      ? (rows, n, out, other) => {
+          let ids = f.ids as Uint8Array | Uint16Array | Uint32Array
+          /** Per id, this needle: 1 no match, 2 match (0: not tested yet). */
+          const hit = new Uint8Array(values.length + 1)
+          /** Cell text → its id, for the rows this run folds. */
+          const seen = new Map<string, number>()
+          let k = 0
+          for (let i = 0; i < n; i++) {
+            const r = rows[i] as number
+            let id = ids[r] as number
+            if (!id) {
+              const v = values[r]
+              if (typeof v !== 'string') {
+                if (other(v, r)) out[k++] = r
+                continue
+              }
+              id = seen.get(v) as number
+              if (!id) {
+                id = texts.push(fold(v)) - 1
+                seen.set(v, id)
+                // One byte per row up to 255 texts, two up to 65,535.
+                if (id === 256) f.ids = ids = new Uint16Array(ids)
+                if (id === 65_536) f.ids = ids = new Uint32Array(ids)
+              }
+              ids[r] = id
+            }
+            // Each distinct text is matched once per run.
+            let h = hit[id] as number
+            if (!h) hit[id] = h = (texts[id] as string).includes(needle) ? 2 : 1
+            if (h > 1) out[k++] = r
           }
-          cache[r] = s
+          return k
         }
-      }
-      return s.includes(needle) ? MATCH : NO
-    },
+      : (rows, n, out, other) => {
+          let k = 0
+          for (let i = 0; i < n; i++) {
+            const r = rows[i] as number
+            let s = texts[r]
+            if (s === undefined) {
+              const v = values[r]
+              if (typeof v !== 'string') {
+                if (other(v, r)) out[k++] = r
+                continue
+              }
+              texts[r] = s = fold(v)
+            }
+            if (s.includes(needle)) out[k++] = r
+          }
+          return k
+        },
   }
 }
 
