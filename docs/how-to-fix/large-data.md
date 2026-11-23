@@ -28,8 +28,9 @@ make it redo work or keep everything in memory.
 - Diagnostics keep the last 100; `getInvalidRows()` keeps indices and issues, not copies of rows.
 - CI holds the pipeline's memory at 100,000 rows (without the data itself) to **5 MB** or less —
   paginated, unpaginated and searching, in the combinations listed in
-  [Performance](../how-to-use/performance.md#budgets). A sort by a string column of many distinct
-  values together with a filter and a query is not held to it yet (5.1 to 6.4 MB, #135).
+  [Performance](../how-to-use/performance.md#budgets). Not held to it yet (5.0 to 6.3 MB, #135):
+  a sort by a string column of many distinct values together with a filter and a query, and a
+  `contains` filter together with a query and a sort.
 
 ## Fixes
 

@@ -22,44 +22,63 @@ These are acceptance targets of the [design spec](../superpowers/specs/2026-10-1
 | Longest task while building the search projection for 100k rows | ≤ 50 ms |
 | Interceptor overhead per column batch vs a raw loop | ≤ +10% |
 
-The memory budget is checked at 100k rows in these combinations, and only these
-(`budgets/memory.budget.test.ts`, measured on the built packages in Node, production mode, with
-the default preset):
+The memory budget is checked at 100k rows in these combinations (`budgets/memory.budget.test.ts`,
+measured on the built packages in Node, production mode, with the default preset):
 
 | Scenario (100k rows) | Measured |
 | --- | --- |
-| Filter + sort, paginated / unpaginated (90k visible rows) | 2.20 / 1.94 MB |
-| Filter + sort + a client search: a query with spaces / a one-word query | 3.06 / 3.95 MB |
-| Sort by a string column (100k distinct strings) / by one string column, then another (no filter, no query) | 1.99 / 2.94 MB |
-| Zero-config 10-column table: a search / a one-word search | 2.38 / 2.86 MB |
-| Zero-config 10-column table, filter + sort by a number column + one one-word query | 4.65 MB |
-| Zero-config 10-column table, filter + sort by a number column + two broad one-word keystrokes / sort only | 3.87 / 3.54 MB |
-| The same plus one 30-word column, filter + sort by a number column + two one-word keystrokes | 3.79 MB |
-| One column of 30 / 100 words per cell, one-word queries | 2.14 / 2.57 MB |
-| Filter + sort by a number column + one-word queries over 4 columns of two- or three-word text (a broad / a selective query) / one 30-word column | 3.73 / 3.37 / 3.72 MB |
+| Filter + sort, paginated / unpaginated (90k visible rows) | 2.03 / 1.91 MB |
+| Filter + sort + a client search: a query with spaces / a one-word query | 2.74 / 3.89 MB |
+| The same one-word query above `fuzzyMaxRows` (no word index) | 2.62 MB |
+| Sort by a string column (100k distinct strings) / by one string column, then another (no filter, no query) | 1.98 / 2.91 MB |
+| Zero-config 10-column table: a search / a one-word search | 2.34 / 2.84 MB |
+| Zero-config 10-column table, filter + sort by a number column + one one-word query | 4.62 MB |
+| Zero-config 10-column table, filter + sort by a number column + two broad one-word keystrokes / sort only | 3.86 / 3.62 MB |
+| The same plus one 30-word column, filter + sort by a number column + two one-word keystrokes | 3.80 MB |
+| One column of 30 / 100 words per cell, one-word queries | 2.06 / 2.31 MB |
+| Filter + sort by a number column + one-word queries over 4 columns of two- or three-word text, a broad / a selective query | 3.75 / 3.38 MB |
+| The same over one 30-word column, a broad / a selective query | 3.72 / 3.26 MB |
+| The same, data internalized first: 4 columns, a broad / a selective / a query with spaces; one 30-word column | 3.70 / 3.35 / 2.94; 3.73 MB |
+| The same, data internalized first, over name / city / status columns: one-word queries / queries with spaces | 3.26 / 3.29 MB |
 
-The readings of the scenarios with text are taken on data whose strings were internalized first,
-so that they show what the table keeps, not the data shrinking while the table is built (V8 shares
-equal strings once ex-search keys a map by them). Data that arrives as parsed JSON is not
-internalized, and reads higher: for the zero-config 10-column table with filter, sort and two
-broad keystrokes, 4.77 MB instead of 4.00 MB in the same measurement outside the budget harness
-(warm code, median of 5 fresh processes).
+The readings are taken with warm code: each scenario runs twice on its own data of the same shape
+and size before the reading, and those tables are released first. A reading is what the table
+keeps, not the one-time cost of compiling the library's code and building its module state,
+which a page pays once whatever the table holds. Measured cold, as the harness did before 2.3.0,
+a scenario run on its own read up to 0.8 MB more than the same scenario run after the others in
+the file (1.9 MB more in one), and one passed only after the others; warm, the two readings agree
+within 0.14 MB (0.25 MB in one scenario).
+
+The readings marked "data internalized first" are taken on data whose strings were internalized
+first, so that they show what the table keeps, not the data shrinking while the table is built
+(V8 shares equal strings once ex-search keys a map by them). Data that arrives as parsed JSON is
+not internalized, and reads higher: for the zero-config 10-column table with filter, sort and two
+broad keystrokes, 4.67 MB instead of 3.94 MB in the same measurement outside the budget harness
+(warm code, 2 fresh processes each).
 
 Not held to 5 MB yet (#135): a sort by a string column with many distinct values, together with a
-filter and a query. Measured over the zero-config 10-column table, 100k rows, data internalized
-first:
+filter and a query; and a `contains` filter together with a query and a sort. Measured over the
+zero-config 10-column table, 100k rows, data internalized first:
 
 | Combination (100k rows) | Measured |
 | --- | --- |
-| Range filter + sort by a string column of 100k distinct values + a one-word query | 5.13 MB |
-| The same with a `contains` filter on another column and two keystrokes | 6.29 MB |
-| Range and `contains` filters + a sort by two string columns + a one-word query | 6.38 MB |
+| Range filter + sort by a string column of 100k distinct values + a one-word query | 5.01 MB |
+| Range and `contains` filters + sort by a number column + two one-word keystrokes | 5.08 MB |
+| Range and `contains` filters + sort by a string column of 100k distinct values + two keystrokes | 6.21 MB |
+| Range and `contains` filters + a sort by two string columns + a one-word query | 6.32 MB |
 
-Data that is not internalized reads about 0.8 MB more here (5.93, 7.21 and 7.30 MB in the same
-measurement outside the harness). Since 2.3.0 a sorted string column keeps 1, 2 or 4 bytes per row
-for its collation ranks (was 8) and no array of its distinct strings, and a `contains` filter keeps
-one folded string per distinct cell text (it kept one per row); these combinations read 6.32,
-9.89 and 10.73 MB before.
+Outside the harness (warm code, 2 fresh processes each) the same combinations read 5.1, 5.2, 6.3 and
+6.4 MB with data internalized first, and 5.7, 6.0, 7.1 and 7.2 MB with data that is not. Since 2.3.0
+a sorted string column keeps 1, 2 or 4 bytes per row for its collation ranks (was 8) and no array of
+its distinct strings, and a `contains` filter over a column whose texts repeat keeps one folded
+string per distinct text (it kept one per row): in 2.2.0 these combinations read 6.28, 7.92, 10.28
+and 10.75 MB (warm, outside the harness, data internalized first). What a `contains` filter keeps:
+its column's values (kept by the column cache, as for any column a filter, sort or search has read)
+and per row a reference to the folded text. Whether the texts repeat is read from 1,024 cells at
+pseudo-random rows: 16 repeats or more (a column of about 32,000 distinct texts or fewer) share
+their folded strings, up to 16,384 distinct texts per filter run (the others are folded per row); a
+column of mostly distinct texts keeps one folded string per row. A `contains` filter that is
+cleared, or replaced by another kind, drops its folded strings.
 
 Sizes are measured with esbuild, minified, `process.env.NODE_ENV = "production"`, gzip; React and
 DataKable's own dependencies (`exsorted`, `ex-search`, `kk-debounce`) are external. Core with
