@@ -111,7 +111,7 @@ table.clearSearch() // empties input and query: every row again
   50k, none from about 150k rows). The rows whose words do not fit have them found again on every
   one-word keystroke, as in 2.1, with the same results. This keeps the §9.3 scenarios within 5 MB
   at 100k rows: for example filter + sort + one-word queries over 4 columns of two- or three-word
-  text take 4.30 MB, over one 30-word column 4.45 MB. A query with spaces keeps nothing beyond the
+  text take 3.72 MB, over one 30-word column 3.76 MB. A query with spaces keeps nothing beyond the
   scores. The gain per steady one-word keystroke depends on the text; at 100k rows against 2.1 in
   our benchmark: about 46 % for one column of short values, 36 % for 4 columns of two- or
   three-word text from a 400-word vocabulary and 50 % for 4 such columns from 9 words (values that

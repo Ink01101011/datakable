@@ -1,8 +1,10 @@
 import { ExSearch } from 'ex-search'
+import fc from 'fast-check'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Diagnostic } from '../diagnostics/types'
 import { defineFeature } from '../feature/define'
 import type { AnyFeature } from '../feature/types'
+import { columnFilters } from '../features/column-filters'
 import { search } from '../features/search/search'
 import { withSearchFn } from '../features/search/with-search-fn'
 import { sorting } from '../features/sorting/sorting'
@@ -754,4 +756,123 @@ describe('sorting: collation ranks for string columns at n ≥ 10k (§6.4, §9.1
     expect(t.getRowModel().rows.map((r) => r.index)).toEqual(reference(false))
     expect(collation()).toHaveLength(1)
   })
+})
+
+// #135: a sliced job that ended drops its iterator (its frame held the run context that started
+// it); its result stays cached. Sliced tables (fast clock: every job goes async) against cold ones
+// after random sequences of sorts (single and multi, string columns ranked at n ≥ 10k), searches,
+// filters toggled between keystrokes and in-place row edits passed in a new array.
+describe('#135: sliced jobs that ended keep their result only (randomised)', () => {
+  type Q = { id: number; name: string | null; city: string; age: number }
+  const NAMES = ['item 10', 'item 2', 'Item 1', 'banana', 'Äpfel', 'apfel', 'zeta', 'user 7']
+  const CITY = ['Bangkok', 'Oslo', 'Paris', 'São Paulo']
+  const rowsOf = (n: number, seed: number): Q[] =>
+    Array.from({ length: n }, (_, i) => ({
+      id: i,
+      name: (i + seed) % 97 === 0 ? null : `${NAMES[(i * 7 + seed) % NAMES.length]} ${i % 13}`,
+      city: CITY[(i * 3 + seed) % CITY.length] as string,
+      age: (i * 7919 + seed) % 100,
+    }))
+  type T = {
+    setSearch(q: string): Promise<unknown>
+    setOptions(o: { data: readonly Q[] }): void
+    setColumnFilter(id: string, filter: unknown): void
+    setSorting(by: readonly { id: string; desc: boolean }[]): void
+    toggleSort(id: string, o?: { multi?: boolean }): void
+    getState(): { sorting: { by: readonly { id: string; desc: boolean }[] } }
+    getRowModel(): { status: string; rows: readonly { index: number }[] }
+  }
+  const make = (data: readonly Q[]) =>
+    createTable({
+      data,
+      rowKey: 'id',
+      features: [columnFilters(), search(), sorting()],
+    }) as never as T
+  const ids = (t: T) => t.getRowModel().rows.map((r) => r.index)
+  const idle = async (t: T) => {
+    for (let i = 0; i < 4000 && t.getRowModel().status === 'pending'; i++) await settle(1)
+    expect(t.getRowModel().status).toBe('idle')
+  }
+
+  it('equal to a cold table after each step', async () => {
+    fastClock()
+    const step = fc.oneof(
+      {
+        weight: 3,
+        arbitrary: fc.record({
+          op: fc.constant('query' as const),
+          q: fc.constantFrom('', 'ite', 'item', 'item 1', 'apfl', 'banan', 'user', 'zeta'),
+        }),
+      },
+      {
+        weight: 3,
+        arbitrary: fc.record({
+          op: fc.constant('sort' as const),
+          id: fc.constantFrom('name', 'city', 'age'),
+          multi: fc.boolean(),
+        }),
+      },
+      {
+        weight: 1,
+        arbitrary: fc.record({ op: fc.constant('range' as const), min: fc.constantFrom(-1, 30) }),
+      },
+      {
+        weight: 1,
+        arbitrary: fc.record({
+          op: fc.constant('contains' as const),
+          v: fc.constantFrom('', 'a', 'o'),
+        }),
+      },
+      {
+        weight: 1,
+        arbitrary: fc.record({
+          op: fc.constant('edit' as const),
+          at: fc.nat({ max: 11_999 }),
+          name: fc.constantFrom('apfel 3', 'item 1', 'zzz', 'Äpfel 9'),
+        }),
+      },
+    )
+    await fc.assert(
+      fc.asyncProperty(
+        fc.nat(50),
+        fc.array(step, { minLength: 2, maxLength: 7 }),
+        async (seed, steps) => {
+          let data = rowsOf(12_000, seed)
+          let q = ''
+          let range: unknown
+          let contains: unknown
+          const t = make(data)
+          t.getRowModel()
+          for (const e of steps) {
+            if (e.op === 'query') q = e.q
+            else if (e.op === 'sort') t.toggleSort(e.id, e.multi ? { multi: true } : undefined)
+            else if (e.op === 'range') {
+              range = e.min < 0 ? undefined : { type: 'range', value: { min: e.min } }
+              t.setColumnFilter('age', range)
+            } else if (e.op === 'contains') {
+              contains = e.v === '' ? undefined : { type: 'contains', value: e.v }
+              t.setColumnFilter('city', contains)
+            } else {
+              Object.assign(data[e.at] as Q, { name: e.name })
+              data = data.slice()
+              t.setOptions({ data })
+            }
+            const done = t.setSearch(q)
+            await idle(t)
+            await done
+            const c = make(data)
+            if (range) c.setColumnFilter('age', range)
+            if (contains) c.setColumnFilter('city', contains)
+            c.setSorting(t.getState().sorting.by)
+            await c.setSearch(q)
+            await idle(c)
+            expect(ids(t), `${e.op} "${q}" ${JSON.stringify(t.getState().sorting.by)}`).toEqual(
+              ids(c),
+            )
+          }
+        },
+      ),
+      { numRuns: 12 },
+    )
+  }, 120_000)
 })

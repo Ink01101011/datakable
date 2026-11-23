@@ -65,7 +65,11 @@ export function sliced<R>(
 
 interface Task {
   readonly key: object
-  readonly it: Iterator<unknown, unknown, undefined>
+  /**
+   * The job's iterator while it runs; dropped when it ends (#135). A finished generator keeps its
+   * parameters (V8): `buildIndex`'s run context, and through it every step output of that run.
+   */
+  it: Iterator<unknown, unknown, undefined> | undefined
   readonly trigger: Trigger
   readonly feature: string
   state: 'running' | 'done' | 'failed' | 'cancelled'
@@ -81,12 +85,14 @@ type Scheduler = { yield?: () => Promise<void> }
 
 /** Runs `task` until it ends or `deadline` passes (checked at each `yield`). */
 function advance(task: Task, deadline: number) {
+  const it = task.it as Iterator<unknown, unknown, undefined>
   try {
     for (;;) {
-      const r = task.it.next()
+      const r = it.next()
       if (r.done) {
         task.state = 'done'
         task.value = r.value
+        task.it = undefined
         return
       }
       if (now() >= deadline) return
@@ -94,6 +100,7 @@ function advance(task: Task, deadline: number) {
   } catch (e) {
     task.state = 'failed'
     task.value = e
+    task.it = undefined
   }
 }
 
@@ -182,6 +189,7 @@ export function createSlicer(host: SlicerHost): Slicer {
         // a later ask, as one that ended in time does.
         if (keep.has(task) || task.state !== 'running') continue
         task.state = 'cancelled'
+        task.it = undefined
         running.delete(task)
         tasks.delete(task.key)
       }
@@ -189,6 +197,7 @@ export function createSlicer(host: SlicerHost): Slicer {
     cancel() {
       for (const task of running) {
         task.state = 'cancelled'
+        task.it = undefined
         tasks.delete(task.key)
       }
       running.clear()

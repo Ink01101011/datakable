@@ -22,6 +22,25 @@ These are acceptance targets of the [design spec](../superpowers/specs/2026-10-1
 | Longest task while building the search projection for 100k rows | ≤ 50 ms |
 | Interceptor overhead per column batch vs a raw loop | ≤ +10% |
 
+The memory budget is checked at 100k rows in these combinations (`budgets/memory.budget.test.ts`,
+measured on the built packages in Node, production mode, with the default preset):
+
+| Scenario (100k rows) | Measured |
+| --- | --- |
+| Filter + sort, paginated / unpaginated (90k visible rows) | 2.20 / 1.93 MB |
+| Filter + sort + a client search: a query with spaces / a one-word query | 3.07 / 3.88 MB |
+| Sort by a string column (100k distinct strings) / by one string column, then another | 3.24 / 3.93 MB |
+| Zero-config 10-column table: a search / a one-word search | 2.38 / 2.88 MB |
+| Zero-config 10-column table, filter + sort + one one-word query | 4.62 MB |
+| Zero-config 10-column table, filter + sort + two broad one-word keystrokes / sort only | 3.89 / 3.51 MB |
+| The same plus one 30-word column, filter + sort + two one-word keystrokes | 3.81 MB |
+| One column of 30 / 100 words per cell, one-word queries | 2.14 / 2.57 MB |
+| Filter + sort + one-word queries over 4 columns of two- or three-word text / one 30-word column | 3.72 / 3.76 MB |
+
+Not covered yet: a multi-column sort on two string columns together with a `contains` filter and a
+query measured 10.73 MB at 100k rows (the folded copy of the filtered column and the collation
+ranks of each sorted string column, see #135).
+
 Sizes are measured with esbuild, minified, `process.env.NODE_ENV = "production"`, gzip; React and
 DataKable's own dependencies (`exsorted`, `ex-search`, `kk-debounce`) are external. Core with
 `search` as well is measured but has no budget. `datakable/styles.css` is about 1 kB gzip and is
