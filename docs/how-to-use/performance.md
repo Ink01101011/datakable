@@ -22,24 +22,44 @@ These are acceptance targets of the [design spec](../superpowers/specs/2026-10-1
 | Longest task while building the search projection for 100k rows | ≤ 50 ms |
 | Interceptor overhead per column batch vs a raw loop | ≤ +10% |
 
-The memory budget is checked at 100k rows in these combinations (`budgets/memory.budget.test.ts`,
-measured on the built packages in Node, production mode, with the default preset):
+The memory budget is checked at 100k rows in these combinations, and only these
+(`budgets/memory.budget.test.ts`, measured on the built packages in Node, production mode, with
+the default preset):
 
 | Scenario (100k rows) | Measured |
 | --- | --- |
-| Filter + sort, paginated / unpaginated (90k visible rows) | 2.20 / 1.93 MB |
-| Filter + sort + a client search: a query with spaces / a one-word query | 3.07 / 3.88 MB |
-| Sort by a string column (100k distinct strings) / by one string column, then another | 3.24 / 3.93 MB |
-| Zero-config 10-column table: a search / a one-word search | 2.38 / 2.88 MB |
-| Zero-config 10-column table, filter + sort + one one-word query | 4.62 MB |
-| Zero-config 10-column table, filter + sort + two broad one-word keystrokes / sort only | 3.89 / 3.51 MB |
-| The same plus one 30-word column, filter + sort + two one-word keystrokes | 3.81 MB |
+| Filter + sort, paginated / unpaginated (90k visible rows) | 2.20 / 1.94 MB |
+| Filter + sort + a client search: a query with spaces / a one-word query | 3.06 / 3.95 MB |
+| Sort by a string column (100k distinct strings) / by one string column, then another (no filter, no query) | 1.99 / 2.94 MB |
+| Zero-config 10-column table: a search / a one-word search | 2.38 / 2.86 MB |
+| Zero-config 10-column table, filter + sort by a number column + one one-word query | 4.65 MB |
+| Zero-config 10-column table, filter + sort by a number column + two broad one-word keystrokes / sort only | 3.87 / 3.54 MB |
+| The same plus one 30-word column, filter + sort by a number column + two one-word keystrokes | 3.79 MB |
 | One column of 30 / 100 words per cell, one-word queries | 2.14 / 2.57 MB |
-| Filter + sort + one-word queries over 4 columns of two- or three-word text / one 30-word column | 3.72 / 3.76 MB |
+| Filter + sort by a number column + one-word queries over 4 columns of two- or three-word text (a broad / a selective query) / one 30-word column | 3.73 / 3.37 / 3.72 MB |
 
-Not covered yet: a multi-column sort on two string columns together with a `contains` filter and a
-query measured 10.73 MB at 100k rows (the folded copy of the filtered column and the collation
-ranks of each sorted string column, see #135).
+The readings of the scenarios with text are taken on data whose strings were internalized first,
+so that they show what the table keeps, not the data shrinking while the table is built (V8 shares
+equal strings once ex-search keys a map by them). Data that arrives as parsed JSON is not
+internalized, and reads higher: for the zero-config 10-column table with filter, sort and two
+broad keystrokes, 4.77 MB instead of 4.00 MB in the same measurement outside the budget harness
+(warm code, median of 5 fresh processes).
+
+Not held to 5 MB yet (#135): a sort by a string column with many distinct values, together with a
+filter and a query. Measured over the zero-config 10-column table, 100k rows, data internalized
+first:
+
+| Combination (100k rows) | Measured |
+| --- | --- |
+| Range filter + sort by a string column of 100k distinct values + a one-word query | 5.13 MB |
+| The same with a `contains` filter on another column and two keystrokes | 6.29 MB |
+| Range and `contains` filters + a sort by two string columns + a one-word query | 6.38 MB |
+
+Data that is not internalized reads about 0.8 MB more here (5.93, 7.21 and 7.30 MB in the same
+measurement outside the harness). Since 2.3.0 a sorted string column keeps 1, 2 or 4 bytes per row
+for its collation ranks (was 8) and no array of its distinct strings, and a `contains` filter keeps
+one folded string per distinct cell text (it kept one per row); these combinations read 6.32,
+9.89 and 10.73 MB before.
 
 Sizes are measured with esbuild, minified, `process.env.NODE_ENV = "production"`, gzip; React and
 DataKable's own dependencies (`exsorted`, `ex-search`, `kk-debounce`) are external. Core with

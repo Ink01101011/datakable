@@ -98,11 +98,20 @@ function equals(fv: unknown): Compiled {
   }
 }
 
+/**
+ * Distinct cell texts whose folded string a `contains` run shares (#135): a column of categories
+ * kept one folded copy per row (2.3 MB at 100k rows). Past this many the run stops looking: a
+ * column of distinct texts pays for at most this many lookups.
+ */
+const SHARED = 1024
+
 function contains(fv: unknown, values: ColumnValues): Compiled {
   if (empty(fv)) return OFF
   if (typeof fv !== 'string') return bad('contains', 'string', fv)
   const needle = fold(fv)
   const cache = foldedFor(values)
+  /** Cell text → its folded string, for the cells this run folds (dropped with the run). */
+  let shared: Map<string, string> | undefined = new Map()
   return {
     kind: 'test',
     expected: 'string',
@@ -113,7 +122,14 @@ function contains(fv: unknown, values: ColumnValues): Compiled {
       else {
         s = cache[r]
         if (s === undefined) {
-          s = fold(e)
+          s = shared?.get(e)
+          if (s === undefined) {
+            s = fold(e)
+            if (shared) {
+              if (shared.size < SHARED) shared.set(e, s)
+              else shared = undefined
+            }
+          }
           cache[r] = s
         }
       }

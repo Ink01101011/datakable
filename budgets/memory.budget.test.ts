@@ -207,6 +207,17 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
     })
   }
 
+  // #136: ex-search 2.2 keys a Map by the texts of a key whose texts repeat (its dictionaries), and
+  // V8 then internalizes equal strings: the data itself shrinks while the table is built. A scenario
+  // over such data internalizes its strings before the first reading, so the reading is what the
+  // table keeps, not the data shrinking.
+  const internalized = <D extends object>(data: D[]) => {
+    const seen = new Map<string, number>()
+    for (const r of data)
+      for (const v of Object.values(r)) if (typeof v === 'string') seen.set(v, 1)
+    return data
+  }
+
   // R2 N1: filter (age ≥ 10) + sort (age) + one-word queries over multi-word text, the kept word
   // index on top of the per-row search state (scores, hashes) and the filter and sort state. A broad
   // query (`hotell` → `hotelx`: most rows) and a selective one (`lopez` → `lopex`: a third).
@@ -234,8 +245,11 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
       ['hotell', 'hotelx'],
       ['lopez', 'lopex'],
     ] as const) {
+      // R F3 (2.3.0 review): over data that was not internalized the 4-column readings went
+      // negative (-0.10 / -0.55 MB: the data shrank, see #136 below), asserting nothing; that
+      // data is internalized first, as in the #136 scenarios.
       it(`filter + sort + one-word queries (${q1}), ${label} + name / city: ≤ ${BUDGET_MB} MB`, async () => {
-        const data = textTable(words, cols)
+        const data = cols > 1 ? internalized(textTable(words, cols)) : textTable(words, cols)
         const { mb, value: t } = await measureHeap(async () => {
           const t = createTable({
             data,
@@ -269,18 +283,11 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
     }
   }
 
-  // #136: ex-search 2.2 keys a Map by the texts of a key whose texts repeat (its dictionaries), and
-  // V8 then internalizes equal strings: the data itself shrinks while the table is built (the
-  // 4-column scenarios above read 0.4 and -0.3 MB). Here the data's strings are internalized before
-  // the first reading, so the reading is what the table keeps: the word index, the dictionaries
+  // #136: the data's strings are internalized before the first reading (see `internalized`; the
+  // 4-column scenarios above read 0.4 and -0.3 MB without it), so the reading is what the table
+  // keeps: the word index, the dictionaries
   // (one id per row and repeating key, and its distinct texts) and the per-row state, with filter
   // and sort. A query with spaces matches whole values: no engine keeps anything for it.
-  const internalized = <D extends object>(data: D[]) => {
-    const seen = new Map<string, number>()
-    for (const r of data)
-      for (const v of Object.values(r)) if (typeof v === 'string') seen.set(v, 1)
-    return data
-  }
   const STATUS = ['active', 'pending', 'closed', 'archived', 'on hold']
   const statusTable = () =>
     Array.from({ length: N }, (_, i) => ({
@@ -292,6 +299,7 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
     }))
   for (const [label, make, queries] of [
     ['4 columns of 2-3 words, one-word', () => textTable(0, 4), ['hotell', 'hotelx']],
+    ['4 columns of 2-3 words, one-word (lopez)', () => textTable(0, 4), ['lopez', 'lopex']],
     ['4 columns of 2-3 words, words', () => textTable(0, 4), ['hotel foxtrot', 'hotel foxtro']],
     ['one column of 30 words, one-word', () => textTable(30, 1), ['hotell', 'hotelx']],
     ['name / city / status, one-word', statusTable, ['activ', 'pendng']],
@@ -351,9 +359,10 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
   // over the PVT shape with a sort; the second kept 2 × 4 B per hit more than the first (a sliced
   // job's finished generator held the run that started it, pipeline/slice.ts). (c): one 30-word
   // column on top. (d): a multi-sort on two string columns (collation ranks) with range and
-  // contains filters and a one-word query. The data's strings are internalized first (see #136
-  // above): the reading is the table's. Read here before / after the slice.ts fix: (a) 4.52 / 3.89,
-  // (b) 4.28 / 3.51, (c) 4.45 / 3.81, (d) 10.72 / 10.73 MB.
+  // contains filters and a one-word query; (e): one string sort with a filter and a query; (f): the
+  // same with a contains filter and two keystrokes (R F1, 2.3.0). The data's strings are
+  // internalized first (see #136 above): the reading is the table's. Read here before / after the
+  // slice.ts fix: (a) 4.52 / 3.89, (b) 4.28 / 3.51, (c) 4.45 / 3.81, (d) 10.72 / 10.73 MB.
   const SETTLE_TURNS = 200
   /** Waits until no sliced job (collation ranks) is pending: the reading is of the sorted model. */
   const settled = async (t: { getRowModel(): { status: string } }) => {
@@ -389,13 +398,23 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
       ['name', 'city'],
       ['usr'],
     ],
+    ['(e) PVT, filter + sort (name), usr', pvt, ['age'], ['name'], ['usr']],
+    [
+      '(f) PVT, range and contains filters + sort (name), usr -> user',
+      pvt,
+      ['age', 'city'],
+      ['name'],
+      ['usr', 'user'],
+    ],
   ] as const) {
-    // #135 (d) does not fit: 10.73 MB here. Its parts, measured by subtraction (warm code, 100k
-    // rows): the contains filter's folded copy of every cell 2.3 MB (one new string per row), the
-    // string sort by name 2.6 MB (column values, Float64Array ranks, distinct strings), by city
-    // 1.0 MB. The owner decides between a smaller rank state and fold copies (measured options in
-    // #135) and a 5 MB promise scoped to single-column sorts; the budget and spec are unchanged.
-    const test = label.startsWith('(d)') ? it.skip : it
+    // #135 (d), (e), (f) do not fit yet (#135 stays open; budget and spec unchanged, owner
+    // 2026-11-23). Read here before / after the 2.3.0 reductions (ranks at the narrowest width,
+    // no distinct-string array in the rank state, one folded string per distinct cell text):
+    // (d) 10.73 / 6.38, (e) 6.32 / 5.13, (f) 9.89 / 6.29 MB. What is left of a string sort by
+    // `name` (100k distinct): the column's values (0.76 MB, kept by the column cache and read by
+    // the next data version's ranks) and its ranks (0.38 MB, 4 bytes per row above 65,535
+    // distinct strings).
+    const test = /^\((d|e|f)\)/.test(label) ? it.skip : it
     test(`#135 ${label}, data internalized first: ≤ ${BUDGET_MB} MB`, async () => {
       const data = internalized<PvtRow>(make())
       const { mb, value: t } = await measureHeap(async () => {

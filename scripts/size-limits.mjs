@@ -72,7 +72,9 @@ export default [
     // #78 (2.0.3): 24 → 23.75 KB, re-measured with the version pinned: 24,248 B (+72 B headroom).
     // 2.0.3 bug fixes (#86-#104; trimmed first, then raised as the owner allows for fixes): 24,569 B -> 24.25 KB (+263 B headroom).
     // 2.1.0 perf work (#95 incremental ranks, #97, #98 cache release, #99 memo rows; user decision 2026-11-05): 25,054 B -> 24.75 KB.
-    limit: 24.75 * KB,
+    // 2.3.0 (#136 / #135 finished sliced jobs): 25,235 B, within the ratchet.
+    // 2.3.0 #135 memory reductions (collation ranks at the narrowest width, ranks from 1, no distinct-string array in the rank state, one folded string per distinct `contains` cell text; owner rule, trimmed +220 -> +122 B first): 25,235 -> 25,357 B (+122 B) -> 25 KB.
+    limit: 25 * KB,
   },
   {
     name: '@datakable/core: createTable + columnFilters + sorting + pagination + search',
@@ -98,6 +100,7 @@ export default [
     // 2.2.0 #96 (a) ex-search 2.1.1's word index kept per block of rows across keystrokes, items as a plain array-like (owner rule; trimmed +328 -> +176 B first): 28,518 -> 28,694 B (+176 B) -> 28.25 KB. Round 2 (one whole-value engine, quarter-slice runs; trimmed +77 -> +19 B): 28,713 B.
     // 2.2.0 release-gate fixes (R F1 word index kept up to a cap per data array + rows per slice by characters for long text; R F2 non-finite weight / threshold scored as 2.1.1; owner rule; trimmed first, core + search +617 -> +536 B): 28,742 -> 29,281 B (+539 B) -> 28.75 KB. Second review (R2 N1 search state within a 2 MiB allowance per data array, scores as 2-byte codes; N4 hits ranked in time slices; the index counted from whitespace, -201 B): 29,320 B.
     // 2.3.0 #136 ex-search 2.2.0 (its dictionaries of repeating keys counted in the word-index allowance; whole-value matching with an engine per call over that call's rows; owner rule; first version +111 B, trimmed to +73 B, then +50 B for the per-call engine, which took 4 ms off a narrowed keystroke): 29,357 -> 29,480 B (+123 B) -> 29 KB.
+    // 2.3.0 #135 finished sliced jobs: 29,500 B. #135 memory reductions (as core without search) + R F2 (an unknown `_dicts` shape counted as Infinity): 29,500 -> 29,669 B (+169 B), within the ratchet.
     limit: 29 * KB,
   },
   {
@@ -123,7 +126,8 @@ export default [
     // 2.2.0 #96 (a) ex-search 2.1.1's word index kept per block of rows across keystrokes, items as a plain array-like (owner rule; trimmed +355 -> +169 B first): 28,785 -> 28,954 B (+169 B) -> 28.5 KB. Round 2: 28,980 B.
     // 2.2.0 release-gate fixes (R F1 word index kept up to a cap per data array + rows per slice by characters for long text; R F2 non-finite weight / threshold scored as 2.1.1; owner rule; trimmed first, core + search +617 -> +536 B): 29,027 -> 29,635 B (+608 B) -> 29 KB. Second review (as core + search): 29,657 B.
     // 2.3.0 #136 ex-search 2.2.0 (as core + search; owner rule, trimmed first, as core + search): 29,687 -> 29,795 B (+108 B) -> 29.25 KB.
-    limit: 29.25 * KB,
+    // 2.3.0 #135 finished sliced jobs: 29,815 B. #135 memory reductions + R F2 (as core + search; owner rule, trimmed first): 29,815 -> 29,976 B (+161 B) -> 29.5 KB.
+    limit: 29.5 * KB,
   },
   {
     name: 'datakable/react: useDataTable (default preset + react hook)',
@@ -153,6 +157,7 @@ export default [
     // 2.2.0 #123 search option fuzzyMaxRows (new API: the effective distance per data version, and the kept scores keyed by it; owner rule, trimmed +53 -> +43 B first): 30,717 -> 30,760 B (+43 B) -> 30.25 KB.
     // 2.2.0 release-gate fixes (R F1 word index kept up to a cap per data array + rows per slice by characters for long text; R F2 non-finite weight / threshold scored as 2.1.1; owner rule; trimmed first, core + search +617 -> +536 B): 30,760 -> 31,359 B (+599 B) -> 30.75 KB. Second review (as core + search): 31,389 B.
     // 2.3.0 #136 ex-search 2.2.0 (as core + search; owner rule, trimmed first, as core + search): 31,420 -> 31,524 B (+104 B) -> 31 KB.
+    // 2.3.0 #135 finished sliced jobs: 31,543 B. #135 memory reductions + R F2 (as core + search): 31,543 -> 31,711 B (+168 B), within the ratchet.
     limit: 31 * KB,
   },
   {
@@ -183,6 +188,7 @@ export default [
     // 2.2.0 #96 (a) ex-search 2.1.1's word index kept per block of rows across keystrokes, items as a plain array-like (owner rule; trimmed first): 34,541 -> 34,725 B (+184 B) -> 34 KB. Round 2: 34,752 B.
     // 2.2.0 release-gate fixes (R F1 word index kept up to a cap per data array + rows per slice by characters for long text; R F2 non-finite weight / threshold scored as 2.1.1; owner rule; trimmed first, core + search +617 -> +536 B): 34,777 -> 35,365 B (+588 B) -> 34.75 KB (34.5 KB left it 34 B over). Second review (as core + search): 35,394 B.
     // 2.3.0 #136 ex-search 2.2.0 (as core + search), within the ratchet: 35,425 -> 35,541 B (+116 B).
-    limit: 34.75 * KB,
+    // 2.3.0 #135 finished sliced jobs: 35,560 B. #135 memory reductions + R F2 (as core + search; owner rule, trimmed first): 35,560 -> 35,717 B (+157 B) -> 35 KB.
+    limit: 35 * KB,
   },
 ]

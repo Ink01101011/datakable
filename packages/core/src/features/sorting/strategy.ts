@@ -2,7 +2,7 @@ import { countingSort } from 'exsorted/counting'
 import { radixSort } from 'exsorted/radix'
 import { timSort } from 'exsorted/tim'
 import type { ColumnValues } from '../../pipeline/types'
-import type { IndexComparator } from './compare'
+import type { IndexComparator, RankArray } from './compare'
 
 /** The built-in algorithms of `sorting({ algorithm })` / a column's `sortAlgorithm` (§6.4). */
 export type BuiltinAlgorithm = 'tim' | 'radix' | 'counting' | 'native'
@@ -36,15 +36,18 @@ export interface IntKeys {
 /**
  * Scans `values` at `indices`: every non-missing key must be a safe integer of one kind (numbers,
  * or `Date`s by `getTime()`), else `undefined` (the caller sorts with a comparator). Stops at the
- * first non-integer, so strings and floats cost one read.
+ * first non-integer, so strings and floats cost one read. Collation ranks are keys as they are,
+ * 0 missing.
  */
 export function intKeys(
-  values: ColumnValues,
+  values: ColumnValues | RankArray,
   indices: Uint32Array,
   desc: boolean,
 ): IntKeys | undefined {
   const n = indices.length
-  const numeric = values instanceof Float64Array
+  const numeric = ArrayBuffer.isView(values)
+  // The lowest present key: ranks from 1; elsewhere only NaN is missing.
+  const low = numeric && !(values instanceof Float64Array) ? 1 : Number.NEGATIVE_INFINITY
   const rows = new Uint32Array(n)
   const keys = new Float64Array(n)
   const sign = desc ? -1 : 1
@@ -75,7 +78,7 @@ export function intKeys(
         continue
       } else return undefined
     }
-    if (Number.isNaN(k)) {
+    if (!(k >= low)) {
       rows[--back] = r
       continue
     }

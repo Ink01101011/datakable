@@ -60,6 +60,12 @@ export function compareValues(a: unknown, b: unknown, collator: Intl.Collator): 
   return ra === RANK.missing ? 0 : sameRank(ra, a, b, collator)
 }
 
+/**
+ * Collation ranks of a string column (#135, sorting/ranks.ts): `1..d` at the narrowest unsigned
+ * width for the distinct count `d`, `0` for a missing value (from 1: a desc key is never `-0`).
+ */
+export type RankArray = Uint8Array | Uint16Array | Uint32Array
+
 /** A comparator over row indices. */
 export type IndexComparator = (a: number, b: number) => number
 
@@ -77,15 +83,16 @@ function ranksOf(values: readonly unknown[]): Uint8Array {
 
 /**
  * The default comparator of one sort entry over row indices. Missing values are last whatever
- * `desc` says; everything else is negated for `desc`. A `Float64Array` (all-number column) takes
- * the numeric fast path.
+ * `desc` says; everything else is negated for `desc`. A `Float64Array` (all-number column) and
+ * collation ranks take numeric fast paths.
  */
 export function defaultIndexComparator(
-  values: ColumnValues,
+  values: ColumnValues | RankArray,
   desc: boolean,
   collator: Intl.Collator,
 ): IndexComparator {
   const sign = desc ? -1 : 1
+  // Two closures, not one: each reads one kind of typed array (a multi-sort of numbers and ranks).
   if (values instanceof Float64Array) {
     return (a, b) => {
       const x = values[a] as number
@@ -93,6 +100,15 @@ export function defaultIndexComparator(
       const xm = Number.isNaN(x)
       const ym = Number.isNaN(y)
       if (xm || ym) return xm === ym ? 0 : xm ? 1 : -1
+      return x < y ? -sign : x > y ? sign : 0
+    }
+  }
+  if (ArrayBuffer.isView(values)) {
+    // Collation ranks: 0 is missing.
+    return (a, b) => {
+      const x = values[a] as number
+      const y = values[b] as number
+      if (!x || !y) return x === y ? 0 : x ? -1 : 1
       return x < y ? -sign : x > y ? sign : 0
     }
   }

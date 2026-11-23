@@ -28,6 +28,7 @@ import {
   defaultIndexComparator,
   type IndexComparator,
   RANK,
+  type RankArray,
   sortFnIndexComparator,
   typeRank,
 } from './compare'
@@ -424,14 +425,21 @@ export const sorting = (opts: SortingOptions = {}) => {
           : (ctx.getColumnValues(id) ?? pathValues(ctx, id))
         const sortFn =
           col && !sortBy ? (fnField(col.def, 'sortFn') as SortFn | undefined) : undefined
-        return { id, col, desc: e.desc === true, values, sortFn, ranked: false }
+        return {
+          id,
+          col,
+          desc: e.desc === true,
+          values: values as ColumnValues | RankArray,
+          sortFn,
+          ranked: false,
+        }
       })
 
       // Dev (§8.3): a sampled sortFn check; an invalid one falls back to the default comparator.
       if (DEV) {
         for (const e of entries) {
           if (!e.sortFn) continue
-          const bad = checkSortFn(e.sortFn, e.values, indices)
+          const bad = checkSortFn(e.sortFn, e.values as ColumnValues, indices)
           if (!bad) continue
           e.sortFn = undefined
           const col = e.col as ResolvedColumn
@@ -481,7 +489,7 @@ export const sorting = (opts: SortingOptions = {}) => {
         let computing = false
         for (const e of entries) {
           if (e.sortFn || e.values instanceof Float64Array) continue
-          const ranks = ranksFor(ctx, e.id, e.values)
+          const ranks = ranksFor(ctx, e.id, e.values as readonly unknown[])
           if (ranks === undefined) computing = true
           else if (ranks) {
             e.values = ranks
@@ -504,7 +512,7 @@ export const sorting = (opts: SortingOptions = {}) => {
               throw new SortFnFailed(k, error)
             }
           }
-          return sortFnIndexComparator(e.values, e.desc, guarded)
+          return sortFnIndexComparator(e.values as ColumnValues, e.desc, guarded)
         })
         if (cmps.length === 1) return cmps[0] as IndexComparator
         return (a, b) => {

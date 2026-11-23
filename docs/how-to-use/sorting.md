@@ -207,7 +207,9 @@ one scan of the keys:
   on top of it.
   A new `data` array re-ranks only what changed: the strings the column already had keep their
   ranks, and only new strings are compared with the collator, so a one-row edit (or the same rows
-  in a new array) costs far less than the first sort.
+  in a new array) costs far less than the first sort. While the column is sorted, its ranks are
+  kept: 1 byte per row for up to 255 distinct strings, 2 bytes up to 65,535, 4 bytes above
+  (2.3.0; 8 bytes before).
 
 A named algorithm forces it: `radix` and `counting` need a single column of safe-integer keys and
 fall back to `auto` otherwise (`DK_OPTION_NO_EFFECT`). A function receives a copy of the row
