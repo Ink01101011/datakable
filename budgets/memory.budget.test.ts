@@ -8,13 +8,16 @@ import {
   validity,
 } from '@datakable/core'
 import { describe, expect, it } from 'vitest'
-import { measureHeap } from './measure'
+import { measureWarm } from './measure'
 import { mixedUsers } from './mixed-users'
 
 // §9.3 "Pipeline memory at 100k rows (excluding source data) ≤ 5 MB" with the REAL default preset
 // (columnFilters, validity, search, sorting, pagination) from the built `@datakable/core`, in
-// production mode (T37). Memory = JS heap + typed-array backing stores after two full GCs, taken
+// production mode (T37). Memory = JS heap + typed-array backing stores after full GCs, taken
 // after the source data exists and while the table is alive: what the table adds on top of `data`.
+// Warm code (owner decision on R2 N2, 2026-11-23): each scenario runs twice first on its own data
+// of the same shape and size (measureWarm), so a reading is the table's state, not one-time code
+// cost, and does not depend on which tests ran before it.
 //
 // Scenarios: 100k rows `{ id, age, name }`, all columns derived (zero-config), filter `age ≥ 10`
 // (90k rows kept), sort by `age`; then the default page of 10 rows, a client search on top, or no
@@ -41,9 +44,10 @@ function preset(data: R[]) {
 }
 
 describe('§9.3 pipeline memory, real default preset, 100k rows (dist, production)', () => {
-  it(`filter + sort, paginated (10 rows): ≤ ${BUDGET_MB} MB`, () => {
-    const data = makeData()
-    const { mb, value: t } = measureHeap(() => {
+  it(`filter + sort, paginated (10 rows): ≤ ${BUDGET_MB} MB`, async () => {
+    const fresh = () => makeData()
+    const data = fresh()
+    const { mb, value: t } = await measureWarm(data, fresh, (data) => {
       const t = preset(data)
       t.getRowModel()
       t.setColumnFilter('age', { type: 'range', value: { min: 10 } })
@@ -60,8 +64,9 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
   })
 
   it(`client search applied: ≤ ${BUDGET_MB} MB`, async () => {
-    const data = makeData()
-    const { mb, value: t } = await measureHeap(async () => {
+    const fresh = () => makeData()
+    const data = fresh()
+    const { mb, value: t } = await measureWarm(data, fresh, async (data) => {
       const t = preset(data)
       t.getRowModel()
       t.setColumnFilter('age', { type: 'range', value: { min: 10 } })
@@ -84,8 +89,9 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
   // no cell again. ex-search 1.2.1's index (16 B per two-word cell) measured 5.57 MB here and
   // 5.08 MB in the PVT shape below; 2.1.1's is about 1.6 B per value (#124).
   it(`client search, one-word query (word index kept): ≤ ${BUDGET_MB} MB`, async () => {
-    const data = makeData()
-    const { mb, value: t } = await measureHeap(async () => {
+    const fresh = () => makeData()
+    const data = fresh()
+    const { mb, value: t } = await measureWarm(data, fresh, async (data) => {
       const t = preset(data)
       t.getRowModel()
       t.setColumnFilter('age', { type: 'range', value: { min: 10 } })
@@ -106,8 +112,9 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
   // #123: above `fuzzyMaxRows` rows the same one-word query is matched as with
   // `fuzzyMaxDistance: 0`: whole values only, no word index kept for this data version.
   it(`client search, one-word query above fuzzyMaxRows (no word index): ≤ ${BUDGET_MB} MB`, async () => {
-    const data = makeData()
-    const { mb, value: t } = await measureHeap(async () => {
+    const fresh = () => makeData()
+    const data = fresh()
+    const { mb, value: t } = await measureWarm(data, fresh, async (data) => {
       const t = createTable({
         data,
         rowKey: 'id',
@@ -141,8 +148,9 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
   // `joined` (Date | string), `tags` (arrays) and `address` (objects) need a `search` weight. A
   // primitive key column is read from the rows while matching: no values array, no formatted copy.
   it(`zero-config search, the 10-column PVT shape: ≤ ${BUDGET_MB} MB`, async () => {
-    const data = mixedUsers(N)
-    const { mb, value: t } = await measureHeap(async () => {
+    const fresh = () => mixedUsers(N)
+    const data = fresh()
+    const { mb, value: t } = await measureWarm(data, fresh, async (data) => {
       const t = createTable({
         data,
         rowKey: 'id',
@@ -160,8 +168,9 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
   })
 
   it(`zero-config one-word search (word index kept), the 10-column PVT shape: ≤ ${BUDGET_MB} MB`, async () => {
-    const data = mixedUsers(N)
-    const { mb, value: t } = await measureHeap(async () => {
+    const fresh = () => mixedUsers(N)
+    const data = fresh()
+    const { mb, value: t } = await measureWarm(data, fresh, async (data) => {
       const t = createTable({
         data,
         rowKey: 'id',
@@ -183,8 +192,9 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
   // per data array; the blocks over it are split again on each keystroke.
   for (const words of [30, 100]) {
     it(`one searched column of ${words} words per cell, one-word queries: ≤ ${BUDGET_MB} MB`, async () => {
-      const data = longText(words)
-      const { mb, value: t } = await measureHeap(async () => {
+      const fresh = () => longText(words)
+      const data = fresh()
+      const { mb, value: t } = await measureWarm(data, fresh, async (data) => {
         const t = createTable({
           data,
           rowKey: 'id',
@@ -249,8 +259,10 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
       // negative (-0.10 / -0.55 MB: the data shrank, see #136 below), asserting nothing; that
       // data is internalized first, as in the #136 scenarios.
       it(`filter + sort + one-word queries (${q1}), ${label} + name / city: ≤ ${BUDGET_MB} MB`, async () => {
-        const data = cols > 1 ? internalized(textTable(words, cols)) : textTable(words, cols)
-        const { mb, value: t } = await measureHeap(async () => {
+        const fresh = () =>
+          cols > 1 ? internalized(textTable(words, cols)) : textTable(words, cols)
+        const data = fresh()
+        const { mb, value: t } = await measureWarm(data, fresh, async (data) => {
           const t = createTable({
             data,
             rowKey: 'id',
@@ -306,8 +318,9 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
     ['name / city / status, words', statusTable, ['city 1', 'city 12']],
   ] as const) {
     it(`filter + sort + queries (${label}), data internalized first: ≤ ${BUDGET_MB} MB`, async () => {
-      const data = internalized<Record<string, string | number>>(make())
-      const { mb, value: t } = await measureHeap(async () => {
+      const fresh = () => internalized<Record<string, string | number>>(make())
+      const data = fresh()
+      const { mb, value: t } = await measureWarm(data, fresh, async (data) => {
         const t = createTable({
           data,
           rowKey: 'id',
@@ -334,8 +347,9 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
   }
 
   it(`zero-config filter + sort + one-word query, the 10-column PVT shape: ≤ ${BUDGET_MB} MB`, async () => {
-    const data = mixedUsers(N)
-    const { mb, value: t } = await measureHeap(async () => {
+    const fresh = () => mixedUsers(N)
+    const data = fresh()
+    const { mb, value: t } = await measureWarm(data, fresh, async (data) => {
       const t = createTable({
         data,
         rowKey: 'id',
@@ -360,9 +374,9 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
   // job's finished generator held the run that started it, pipeline/slice.ts). (c): one 30-word
   // column on top. (d): a multi-sort on two string columns (collation ranks) with range and
   // contains filters and a one-word query; (e): one string sort with a filter and a query; (f): the
-  // same with a contains filter and two keystrokes (R F1, 2.3.0). The data's strings are
-  // internalized first (see #136 above): the reading is the table's. Read here before / after the
-  // slice.ts fix: (a) 4.52 / 3.89, (b) 4.28 / 3.51, (c) 4.45 / 3.81, (d) 10.72 / 10.73 MB.
+  // same with a contains filter and two keystrokes (R F1, 2.3.0); (g): (f) sorted by a number
+  // column instead (R2 N1, 2.3.0). The data's strings are internalized first (see #136 above): the
+  // reading is the table's. Warm readings (measureWarm): (a) 3.86, (b) 3.62, (c) 3.80 MB.
   const SETTLE_TURNS = 200
   /** Waits until no sliced job (collation ranks) is pending: the reading is of the sorted model. */
   const settled = async (t: { getRowModel(): { status: string } }) => {
@@ -406,18 +420,26 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
       ['name'],
       ['usr', 'user'],
     ],
+    [
+      '(g) PVT, range and contains filters + sort (age), usr -> user',
+      pvt,
+      ['age', 'city'],
+      ['age'],
+      ['usr', 'user'],
+    ],
   ] as const) {
-    // #135 (d), (e), (f) do not fit yet (#135 stays open; budget and spec unchanged, owner
-    // 2026-11-23). Read here before / after the 2.3.0 reductions (ranks at the narrowest width,
-    // no distinct-string array in the rank state, one folded string per distinct cell text):
-    // (d) 10.73 / 6.38, (e) 6.32 / 5.13, (f) 9.89 / 6.29 MB. What is left of a string sort by
-    // `name` (100k distinct): the column's values (0.76 MB, kept by the column cache and read by
-    // the next data version's ranks) and its ranks (0.38 MB, 4 bytes per row above 65,535
-    // distinct strings).
-    const test = /^\((d|e|f)\)/.test(label) ? it.skip : it
+    // #135 (d), (e), (f), (g) do not fit yet (#135 stays open; budget and spec unchanged, owner
+    // 2026-11-23). Warm readings here: (d) 6.32, (e) 5.01, (f) 6.21, (g) 5.08 MB; 2.2.0 read
+    // 10.75, 6.28, 10.28 and 7.92 MB in the same scenarios (warm, outside the harness). What is
+    // left of a string sort by `name` (100k distinct): the column's values (0.76 MB, kept by the
+    // column cache and read by the next data version's ranks) and its ranks (0.38 MB, 4 bytes per
+    // row above 65,535 distinct strings). Of a `contains` filter: its folded cells (0.76 MB) and
+    // the column's values.
+    const test = /^\((d|e|f|g)\)/.test(label) ? it.skip : it
     test(`#135 ${label}, data internalized first: ≤ ${BUDGET_MB} MB`, async () => {
-      const data = internalized<PvtRow>(make())
-      const { mb, value: t } = await measureHeap(async () => {
+      const fresh = () => internalized<PvtRow>(make())
+      const data = fresh()
+      const { mb, value: t } = await measureWarm(data, fresh, async (data) => {
         const t = createTable({
           data,
           rowKey: 'id',
@@ -454,9 +476,10 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
 
   // A string sort keeps the column's collation-rank state across data versions (#95): the ranks
   // and the distinct strings in rank order, no string → id map (100k distinct names: 7.86 MB).
-  it(`string sort by name (100k distinct strings), paginated: ≤ ${BUDGET_MB} MB`, () => {
-    const data = makeData()
-    const { mb, value: t } = measureHeap(() => {
+  it(`string sort by name (100k distinct strings), paginated: ≤ ${BUDGET_MB} MB`, async () => {
+    const fresh = () => makeData()
+    const data = fresh()
+    const { mb, value: t } = await measureWarm(data, fresh, (data) => {
       const t = preset(data)
       t.toggleSort('name')
       t.getRowModel()
@@ -471,9 +494,10 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
 
   // A column that leaves the sort drops its rank state (review finding F2: name then city stayed
   // over 5 MB).
-  it(`string sort by name, then by city, paginated: ≤ ${BUDGET_MB} MB`, () => {
-    const data = makeData().map((r, i) => ({ ...r, city: `city ${i % 997}` }))
-    const { mb, value: t } = measureHeap(() => {
+  it(`string sort by name, then by city, paginated: ≤ ${BUDGET_MB} MB`, async () => {
+    const fresh = () => makeData().map((r, i) => ({ ...r, city: `city ${i % 997}` }))
+    const data = fresh()
+    const { mb, value: t } = await measureWarm(data, fresh, (data) => {
       const t = createTable({
         data,
         rowKey: 'id',
@@ -494,9 +518,10 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
     expect(t.getData()).toBe(data)
   })
 
-  it(`filter + sort, unpaginated (90k visible rows): ≤ ${BUDGET_MB} MB`, () => {
-    const data = makeData()
-    const { mb, value: t } = measureHeap(() => {
+  it(`filter + sort, unpaginated (90k visible rows): ≤ ${BUDGET_MB} MB`, async () => {
+    const fresh = () => makeData()
+    const data = fresh()
+    const { mb, value: t } = await measureWarm(data, fresh, (data) => {
       const t = preset(data)
       t.setPageSize(N)
       t.setColumnFilter('age', { type: 'range', value: { min: 10 } })

@@ -71,6 +71,47 @@ export function measureHeap<V>(
   return value instanceof Promise ? value.then(done) : done(value)
 }
 
+/** Warm-up runs of a scenario before its reading ({@link measureWarm}). */
+const WARM_RUNS = 2
+
+/** The table the last {@link measureWarm} measured (its test has ended by the next call). */
+let measured: { destroy?: () => void } | undefined
+
+/**
+ * {@link measureHeap} of `build(data)` with warm code (owner decision on R2 N2, 2026-11-23): the
+ * same scenario runs {@link WARM_RUNS} times first, each on `fresh()`, its own data of the same
+ * shape and size, and those tables and data are released before the baseline. A reading is then
+ * what the table keeps, not the library's one-time cost (compiled code, lazily built module
+ * state) that an earlier test may or may not have paid: without it, a scenario run alone read
+ * 0.18-0.80 MB more than in file order, and one passed only in file order. The warm-up never
+ * shares the measured data (`fresh()` builds new rows; their strings are released with them).
+ * Measured: a second warm-up run took 0.05 MB more off the alone readings than one.
+ */
+export async function measureWarm<D, V>(
+  data: D,
+  fresh: () => D,
+  build: (data: D) => V | Promise<V>,
+): Promise<{ mb: number; value: V }> {
+  // The earlier scenario's table, destroyed like the warm ones below: a search debounce timer
+  // keeps a table for up to 300 ms, into this scenario's reading.
+  measured?.destroy?.()
+  measured = undefined
+  for (let k = 0; k < WARM_RUNS; k++) {
+    // In a frame of its own that returns nothing (a suspended frame keeps the values it awaited),
+    // and destroyed (that cancels the debounce timer).
+    await (async () => {
+      ;((await build(fresh())) as { destroy?: () => void }).destroy?.()
+    })()
+    heapBytes()
+  }
+  // A search that has settled still holds its table until its scheduled callbacks have run (a
+  // 'name 99' warm-up kept 10 MB to the baseline): let them run first.
+  for (let k = 0; k < 3; k++) await new Promise((resolve) => setTimeout(resolve, 0))
+  const r = await measureHeap(async () => build(data))
+  measured = r.value as { destroy?: () => void }
+  return r
+}
+
 // --- CPU throttling and long tasks --------------------------------------------------------------
 
 /**
