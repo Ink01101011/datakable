@@ -55,7 +55,7 @@ pnpm check:budgets  # sizes against their limits, then the memory and interactio
   columns whose memory grows with the row count. Without any `search` weight, only the columns of
   primitives are searched (see [Search](search.md)), so a zero-config table keeps no copy of
   its values for search (a query that is applied keeps 10 bytes per row, plus the word index
-  within its allowance: see [Search](search.md)): 1.5 MB in all, before a query, for 100k rows of ten mixed-type fields (strings, nullable numbers,
+  and repeated-value ids within its allowance: see [Search](search.md)): 1.5 MB in all, before a query, for 100k rows of ten mixed-type fields (strings, nullable numbers,
   booleans, dates, arrays, nested objects), measured in Node, production build.
 - **Sorting** picks a stable algorithm per sort from one scan of the keys (`algorithm: 'auto'`):
   integer and date keys go to tim / counting / radix sort, and from 10k rows a string column is

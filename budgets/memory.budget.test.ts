@@ -269,6 +269,62 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
     }
   }
 
+  // #136: ex-search 2.2 keys a Map by the texts of a key whose texts repeat (its dictionaries), and
+  // V8 then internalizes equal strings: the data itself shrinks while the table is built (the
+  // 4-column scenarios above read 0.4 and -0.3 MB). Here the data's strings are internalized before
+  // the first reading, so the reading is what the table keeps: the word index, the dictionaries
+  // (one id per row and repeating key, and its distinct texts) and the per-row state, with filter
+  // and sort. A query with spaces matches whole values: no engine keeps anything for it.
+  const internalized = <D extends object>(data: D[]) => {
+    const seen = new Map<string, number>()
+    for (const r of data)
+      for (const v of Object.values(r)) if (typeof v === 'string') seen.set(v, 1)
+    return data
+  }
+  const STATUS = ['active', 'pending', 'closed', 'archived', 'on hold']
+  const statusTable = () =>
+    Array.from({ length: N }, (_, i) => ({
+      id: i,
+      age: (i * 7919) % 100,
+      name: `${WORDS[(i * 7) % 9]} ${WORDS[(i * 13) % 9]} ${i}`,
+      city: `City ${(i * 2654435761) % 40}`,
+      status: STATUS[i % 5] as string,
+    }))
+  for (const [label, make, queries] of [
+    ['4 columns of 2-3 words, one-word', () => textTable(0, 4), ['hotell', 'hotelx']],
+    ['4 columns of 2-3 words, words', () => textTable(0, 4), ['hotel foxtrot', 'hotel foxtro']],
+    ['one column of 30 words, one-word', () => textTable(30, 1), ['hotell', 'hotelx']],
+    ['name / city / status, one-word', statusTable, ['activ', 'pendng']],
+    ['name / city / status, words', statusTable, ['city 1', 'city 12']],
+  ] as const) {
+    it(`filter + sort + queries (${label}), data internalized first: ≤ ${BUDGET_MB} MB`, async () => {
+      const data = internalized<Record<string, string | number>>(make())
+      const { mb, value: t } = await measureHeap(async () => {
+        const t = createTable({
+          data,
+          rowKey: 'id',
+          features: createDefaultFeatures(),
+          onDiagnostic() {},
+        })
+        t.getRowModel()
+        t.setColumnFilter('age', { type: 'range', value: { min: 10 } } as never)
+        t.toggleSort('age')
+        for (const q of queries) {
+          await expect(t.setSearch(q)).resolves.toEqual({ status: 'applied' })
+        }
+        t.getRowModel()
+        return t
+      })
+      console.info(
+        `[§9.3 memory] filter+sort+${label}, internalized: ${mb.toFixed(2)} MB, ` +
+          `${t.getRowModel().filteredCount} hits (budget ${BUDGET_MB})`,
+      )
+      expect(t.getRowModel().filteredCount).toBeGreaterThan(0)
+      expect(mb).toBeLessThanOrEqual(BUDGET_MB)
+      expect(t.getData()).toBe(data)
+    })
+  }
+
   it(`zero-config filter + sort + one-word query, the 10-column PVT shape: ≤ ${BUDGET_MB} MB`, async () => {
     const data = mixedUsers(N)
     const { mb, value: t } = await measureHeap(async () => {
