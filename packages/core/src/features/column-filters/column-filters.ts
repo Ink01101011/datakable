@@ -283,12 +283,10 @@ export const columnFilters = (opts: ColumnFiltersOptions = {}) => {
     },
     rowModel: (indices, state, ctx) => {
       const used: ColumnValues[] = []
-      try {
-        return filterRows(indices, state, ctx, used)
-      } finally {
-        for (const v of held) if (!used.includes(v)) dropFolded(v)
-        held = used
-      }
+      const out = filterRows(indices, state, ctx, used)
+      for (const v of held) if (!used.includes(v)) dropFolded(v)
+      held = used
+      return out
     },
   })
 }

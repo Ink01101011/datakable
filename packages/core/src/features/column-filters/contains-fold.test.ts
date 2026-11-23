@@ -239,8 +239,8 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
     t.setColumnFilter('c', { type: 'contains', value: 'l1' })
     const got = ids(t)
     expect(count.calls).toBe(20_000 + 1)
-    // No lookup per row (the table's own Map reads are a few).
-    expect(get.mock.calls.length - before).toBeLessThan(100)
+    // The 1,024 sampled cells, no lookup per row (the table's own Map reads are a few).
+    expect(get.mock.calls.length - before).toBeLessThan(1_024 + 100)
     expect(got).toEqual(want)
   })
 })
