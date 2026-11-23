@@ -421,15 +421,29 @@ type Dict = { readonly ids: ArrayBufferView; readonly texts: readonly (string | 
  * the groups of its word index, then per key the bytes of its words. From ex-search 2.2 a key
  * whose texts repeat keeps a dictionary instead of words: its ids (one per row) and per distinct
  * text the text (2 bytes per character at most) and 48 bytes (array slot, state byte, score,
- * string header). The dictionaries are read from the engine (private, never written): without
- * them (ex-search before 2.2) every key counts its words. Checked against retained memory in
+ * string header). The dictionaries are read from the engine (private, never written; its shape is
+ * pinned by dicts-shape.test.ts), `null` there for a key without one. R F2: a field that is
+ * missing, reshaped or throws counts `Infinity`, never less than is kept: the block is not kept
+ * and is matched per call (same results, slower). Checked against retained memory in
  * word-index.gc.test.ts.
  */
 export const keptBytes = (engine: ExSearch<Item>, counted: readonly number[]): number => {
-  const dicts = (engine as unknown as { _dicts?: readonly (Dict | null)[] | null })._dicts
+  let dicts: unknown
+  try {
+    dicts = (engine as unknown as { _dicts?: unknown })._dicts
+  } catch {}
   return counted.reduce((sum, c, k) => {
-    const d = dicts?.[k - 1]
-    return sum + (d ? d.ids.byteLength + 48 * d.texts.length + 2 * d.texts.join('').length : c)
+    // `null`: no dictionary; `0`: not known (no `_dicts` array).
+    const d =
+      k && dicts !== null ? (Array.isArray(dicts) ? (dicts[k - 1] as Dict | null) : 0) : null
+    return (
+      sum +
+      (d === null
+        ? c
+        : d && ArrayBuffer.isView(d.ids) && Array.isArray(d.texts)
+          ? d.ids.byteLength + 48 * d.texts.length + 2 * d.texts.join('').length
+          : Number.POSITIVE_INFINITY)
+    )
   }, 0)
 }
 
