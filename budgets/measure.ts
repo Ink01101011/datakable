@@ -80,7 +80,7 @@ let measured: { destroy?: () => void } | undefined
 /**
  * What a scenario's warm-up may leave behind, in MB ({@link measureWarm}): the baseline less the
  * reading taken before the warm-up. It is the library's one-time cost for the scenario (compiled
- * code, lazily built module state): 0.44-1.11 MB for a scenario run on its own, at most 0.62 MB
+ * code, lazily built module state): 0.44-1.12 MB for a scenario run on its own, at most 0.62 MB
  * after the others in the file (3 runs each). A table that kept one 100k-entry array after its
  * `destroy()` (0.76 MB) reads 4.6 MB more.
  */
@@ -122,7 +122,7 @@ export async function settledHeap(): Promise<number> {
  * State of a fixed size that each table replaces is in neither (the small table has it too): the
  * first table of a process shows it, first-table.budget.test.ts. So does that file for state
  * sized to the largest data seen and never freed (R4 P3): here it is in the residual of the first
- * 100k scenario only, 0.76 MB under a cap that is 0.14 MB above the largest residual measured.
+ * 100k scenario only, 0.76 MB under a cap that is 0.13 MB above the largest residual measured.
  */
 export async function measureWarm<D extends readonly unknown[], V>(
   data: D,
