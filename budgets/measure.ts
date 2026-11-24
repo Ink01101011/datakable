@@ -27,7 +27,11 @@ export const MB = 1024 * 1024
 
 /** Minimum full GCs per reading, then more until `arrayBuffers` stops changing (at most MAX). */
 const MIN_GCS = 4
-const MAX_GCS = 12
+const MAX_GCS = 14
+
+/** The pause before the collection that confirms a reading, in ms ({@link fullGc}). */
+const CONFIRM_MS = 25
+const sleeper = new Int32Array(new SharedArrayBuffer(4))
 
 /**
  * Full GCs (`--expose-gc`, see the config) until the heap has settled; returns the last reading.
@@ -38,16 +42,28 @@ const MAX_GCS = 12
  * (#130: "sort name then city" read 3.96 or 4.74 MB between identical runs). So: at least
  * {@link MIN_GCS} collections, then more while `arrayBuffers` still changes.
  *
+ * R5 Q5: on a busy machine that is not enough. "sort name then city" read 3.68 MB once in five
+ * gate runs, 2.90-2.94 otherwise: with eight processes burning CPU alongside, 3 of 144 runs of
+ * that scenario kept a dead 0.76 MB store through six to eight collections in a row (the heap
+ * the same throughout), and the rule above returned at the fourth. The release takes time on
+ * another thread, not a number of collections. So a reading is confirmed: once `arrayBuffers`
+ * has repeated, the process sleeps {@link CONFIRM_MS} ms and collects once more; if the store
+ * count moved, it goes on.
  */
 export function fullGc(): Mem {
   if (typeof g.gc !== 'function') {
     throw new Error('globalThis.gc is missing: run under --expose-gc (vitest.budgets.config.ts)')
   }
   let last: Mem | undefined
+  let confirming = false
   for (let i = 1; i <= MAX_GCS; i++) {
     g.gc()
     const m = g.process.memoryUsage()
-    if (i >= MIN_GCS && last && m.arrayBuffers === last.arrayBuffers) return m
+    if (i >= MIN_GCS && last && m.arrayBuffers === last.arrayBuffers) {
+      if (confirming) return m
+      Atomics.wait(sleeper, 0, 0, CONFIRM_MS)
+      confirming = true
+    } else confirming = false
     last = m
   }
   return last as Mem
