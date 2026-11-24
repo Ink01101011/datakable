@@ -30,11 +30,11 @@ measured on the built packages in Node, production mode, with the default preset
 | Filter + sort, paginated / unpaginated (90k visible rows) | 1.92 / 1.91 MB |
 | Filter + sort + a client search: a query with spaces / a one-word query | 2.71 / 3.79 MB |
 | The same one-word query above `fuzzyMaxRows` (no word index) | 2.61 MB |
-| Sort by a string column (100k distinct strings) / by one string column, then another (no filter, no query) | 1.95 / 2.91 MB |
+| Sort by a string column (100k distinct strings) / by one string column, then another (no filter, no query) | 1.95 / 2.90 MB |
 | Zero-config 10-column table: a search / a one-word search | 2.33 / 2.81 MB |
 | Zero-config 10-column table, filter + sort by a number column + one one-word query | 4.62 MB |
 | Zero-config 10-column table, filter + sort by a number column + two broad one-word keystrokes / sort only | 3.88 / 3.61 MB |
-| The same plus one 30-word column, filter + sort by a number column + two one-word keystrokes | 3.79 MB |
+| The same plus one 30-word column, filter + sort by a number column + two one-word keystrokes | 3.78 MB |
 | Zero-config 10-column table, range and `contains` filters + sort by a number column + two one-word keystrokes | 4.41 MB |
 | One column of 30 / 100 words per cell, one-word queries | 2.06 / 2.43 MB |
 | Filter + sort by a number column + one-word queries over 4 columns of two- or three-word text, a broad / a selective query | 3.72 / 3.38 MB |
@@ -50,7 +50,7 @@ scenario run on its own (the harness fails a scenario whose warm-up leaves more 
 0.51 MB for the first table of a process, built on 64 rows and destroyed
 (`budgets/first-table.budget.test.ts`, limit 0.75 MB). The same file then builds and destroys a
 table of 100k rows and one of 200k rows, each on data of its own: they leave 0.32 to 0.34 MB and
-0.06 to 0.10 MB (11 runs; limits 0.5 and 0.25 MB), so state that grows with the largest data a
+0.06 to 0.10 MB (16 runs; limits 0.5 and 0.25 MB), so state that grows with the largest data a
 page has shown cannot go unnoticed. The run on 64 rows makes a reading count
 what only the most recent table keeps. V8 is told to keep the bytecode of functions that have not
 run for a while (`--no-flush-bytecode`), so that a reading cannot depend on how many collections
