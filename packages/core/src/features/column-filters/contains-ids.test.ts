@@ -487,6 +487,28 @@ describe('contains: a string per row first, ids between keystrokes (R5)', () => 
     expect(folds).toBe(1)
   })
 
+  it('once it has given up, the job counts no further', async () => {
+    // 200,000 rows, four in five distinct: the count passes 150,000 texts near row 187,500 and
+    // stops in that step, 10,000 texts short of the end.
+    const data: R[] = Array.from({ length: 200_000 }, (_, i) => ({
+      id: i,
+      n: 0,
+      c: (i * 7919) % 100 < 20 ? `Freq ${(i * 31) % 300} Value` : `Mail${i}@Example.com`,
+    }))
+    const distinct = new Set(data.map((r) => r.c)).size
+    expect(distinct).toBeGreaterThan(160_000)
+    const { t, held } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: 'l1' })
+    expect(t.getRowModel().filteredCount).toBe(want(data, 'l1').length)
+    const set = vi.spyOn(Map.prototype, 'set')
+    const before = set.mock.calls.length
+    await settle()
+    const sets = set.mock.calls.length - before
+    expect(held()[0]?.to).toBe(0)
+    expect(sets).toBeGreaterThanOrEqual(150_000)
+    expect(sets).toBeLessThan(150_000 + STEP)
+  })
+
   for (const p of [30, 45]) {
     it(`${p} % of the rows one text, the others distinct: ids (at most three quarters of the rows distinct)`, async () => {
       const data: R[] = Array.from({ length: 20_000 }, (_, i) => ({
