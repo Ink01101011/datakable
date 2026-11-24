@@ -55,6 +55,7 @@ export default [
     // unwrapped schema / fetcher (never silent, §8.6; user decision 2026-10-13): +216 B.
     // #78 (2.0.3): 15 → 14.75 KB, re-measured with the version pinned: 14,841 B (+263 B headroom).
     // 2.0.3 bug fixes (#86-#104; trimmed first, then raised as the owner allows for fixes): 15,094 B -> 15.00 KB (+266 B headroom).
+    // 2.3.0 R5 (the runner hands a feature the table's background work, `ctx[IDLE]`): 15,127 -> 15,166 B (+39 B), within the ratchet (194 B left).
     limit: 15 * KB,
   },
   {
@@ -77,7 +78,8 @@ export default [
     // 2.3.0 R2 N3-N5 (a sort reads collation ranks as one Float64Array copy; `contains` shares folded strings past 1,024 texts, repeats read from 1,024 sampled rows; a cleared `contains` filter drops its folded cells; owner rule, trimmed first: keptBytes in one try, a shorter repeat sample, no try/finally): 25,357 -> 25,536 B (+179 B), within the 25 KB above (24.75 KB, the limit before 2.3.0, could not be restored).
     // 2.3.0 R3 (speed back without the memory: a single-column sort reads collation ranks where they are, +108 B, 73 B of them for counting them itself; a `contains` filter over a repeating column keeps an id per row into its distinct folded texts and matches each text once per keystroke, a filter that is off holds its folded cells weakly, two small loops that V8 compiles within a keystroke, +274 B, 22 B of them for the fold that skips `normalize` where it cannot change the text; owner rule for a measured speed and memory win, trimmed first: the counting inside sortIntKeys instead of a sort function of its own, no conversion between the two shapes, the cells held by the feature's last run instead of a list of columns): 25,536 -> 25,918 B (+382 B) -> 25.5 KB.
     // 2.3.0 R4 P2 (first keystroke back on mostly distinct columns: a `contains` filter estimates the column's distinct texts from its 1,024 sampled cells and gives ids only when they are at most 45 % of the rows, +86 B; the rows of the most frequent text share one folded string in a column that keeps a string per row, +47 B; owner rule for a measured speed win, trimmed first: no Set of drawn rows, no change of shape in the middle of a run, the shared string set before the loop instead of a test inside it, +250 -> +133 B): 25,918 -> 26,051 B (+133 B), within the 25.5 KB above (61 B left).
-    limit: 25.5 * KB,
+    // 2.3.0 R5 (first keystroke back on columns of 5,000 to 45,000 texts and on mostly distinct columns with frequent values: a `contains` filter gives ids at once only to a column of few texts (64 among 1,024 sampled cells); any other column answers from a string per row and gets its ids afterwards, as background work of the table (`Slicer.idle`, in the browser), which is the run of a column with ids over 8,192 rows at a time, up to three quarters of the rows distinct; the estimate of the distinct texts stays as a pre-check that starts no work on a column read as mostly distinct, +68 B; the work runs for every table but one deferred on the server, on timers that keep no Node process alive, +25 B; owner rule for a measured speed win with the memory kept, trimmed first: one driver for sliced and background tasks, the ids in the making kept as cells in their shape with ids, no loop of its own for the conversion, +317 -> +302 B before the pre-check; +29 B for sharing a frequent text's fold only from an eighth of the sampled cells; +26 B for work that keeps nothing once stopped, its timer cleared): 26,051 -> 26,501 B (+450 B), 133 B over 25.75 KB -> 26 KB, the smallest step that fits (123 B left).
+    limit: 26 * KB,
   },
   {
     name: '@datakable/core: createTable + columnFilters + sorting + pagination + search',
@@ -107,7 +109,8 @@ export default [
     // 2.3.0 R2 N3-N5 (a sort reads collation ranks as one Float64Array copy; `contains` shares folded strings past 1,024 texts, repeats read from 1,024 sampled rows; a cleared `contains` filter drops its folded cells; owner rule, trimmed first: keptBytes in one try, a shorter repeat sample, no try/finally): 29,669 -> 29,829 B (+160 B) -> 29.25 KB.
     // 2.3.0 R3 (as core without search: ranks counted where they are, `contains` ids and weakly held folded cells; owner rule, trimmed first): 29,829 -> 30,240 B (+411 B) -> 29.75 KB.
     // 2.3.0 R4 P2 (as core without search; trimmed first): 30,240 -> 30,376 B (+136 B), within the 29.75 KB above (88 B left).
-    limit: 29.75 * KB,
+    // 2.3.0 R5 (as core without search; trimmed first): 30,376 -> 30,837 B (+461 B), 117 B over 30 KB -> 30.25 KB, the smallest step that fits (139 B left).
+    limit: 30.25 * KB,
   },
   {
     name: 'datakable: createTable (default preset)',
@@ -136,7 +139,8 @@ export default [
     // 2.3.0 R2 N3-N5 (as core + search): 29,976 -> 30,150 B (+174 B), within the 29.5 KB above (29.25 KB, the limit before 2.3.0, could not be restored).
     // 2.3.0 R3 (as core without search; owner rule, trimmed first): 30,150 -> 30,540 B (+390 B) -> 30 KB.
     // 2.3.0 R4 P2 (as core without search; trimmed first): 30,540 -> 30,687 B (+147 B), within the 30 KB above (33 B left).
-    limit: 30 * KB,
+    // 2.3.0 R5 (as core without search; trimmed first): 30,687 -> 31,135 B (+448 B), 159 B over 30.25 KB -> 30.5 KB, the smallest step that fits (97 B left).
+    limit: 30.5 * KB,
   },
   {
     name: 'datakable/react: useDataTable (default preset + react hook)',
@@ -170,7 +174,8 @@ export default [
     // 2.3.0 R2 N3-N5 (as core + search): 31,711 -> 31,879 B (+168 B) -> 31.25 KB.
     // 2.3.0 R3 (as core without search; owner rule, trimmed first): 31,879 -> 32,289 B (+410 B) -> 31.75 KB.
     // 2.3.0 R4 P2 (as core without search; trimmed first): 32,289 -> 32,419 B (+130 B), within the 31.75 KB above (93 B left).
-    limit: 31.75 * KB,
+    // 2.3.0 R5 (as core without search; trimmed first): 32,419 -> 32,866 B (+447 B), 98 B over 32 KB -> 32.25 KB, the smallest step that fits (158 B left).
+    limit: 32.25 * KB,
   },
   {
     name: 'datakable/react: DataTable (default preset + <DataTable />)',
@@ -204,6 +209,7 @@ export default [
     // 2.3.0 R2 N3-N5 (as core + search): 35,717 -> 35,883 B (+166 B) -> 35.25 KB (34.75 KB, the limit before 2.3.0, could not be restored).
     // 2.3.0 R3 (as core without search; owner rule, trimmed first): 35,883 -> 36,276 B (+393 B) -> 35.5 KB.
     // 2.3.0 R4 P2 (as core without search; owner rule for a measured speed win, trimmed first): 36,276 -> 36,429 B (+153 B), 77 B over 35.5 KB -> 35.75 KB, the smallest step (179 B left). Without the shared string it is 36,369 B, 17 B over.
-    limit: 35.75 * KB,
+    // 2.3.0 R5 (as core without search; trimmed first): 36,429 -> 36,882 B (+453 B), 18 B over 36 KB -> 36.25 KB, the smallest step that fits (238 B left).
+    limit: 36.25 * KB,
   },
 ]
