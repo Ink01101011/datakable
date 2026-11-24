@@ -436,9 +436,10 @@ describe('slicer.idle: background work between runs (R5)', () => {
     await turn()
     expect(steps).toHaveBeenCalledTimes(3)
     slicer.cancel()
+    // Its timer is cleared at once (the frame that waits on it keeps the table, pipeline/slice.ts).
+    expect(vi.getTimerCount()).toBe(0)
     await turn(1_000)
     expect(steps).toHaveBeenCalledTimes(3)
-    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('idle(key) without a job stops the work for that key; asked again, it starts again', async () => {
@@ -460,6 +461,8 @@ describe('slicer.idle: background work between runs (R5)', () => {
     await turn(IDLE_MS)
     expect(steps).toHaveBeenCalledTimes(1)
     slicer.idle(key, undefined, 'f')
+    // Its timer is cleared, the other job's is not.
+    expect(vi.getTimerCount()).toBe(1)
     await turn(1_000)
     expect(steps).toHaveBeenCalledTimes(1)
     expect(others).toHaveBeenCalledTimes(3)

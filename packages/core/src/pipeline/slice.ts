@@ -92,6 +92,12 @@ interface Task {
   value: unknown
   /** Background work ({@link Slicer.idle}): {@link Slicer.end} leaves it running. */
   readonly idle: boolean | undefined
+  /**
+   * Background work: the timer it waits on, cleared when it is stopped. (The frame that waits
+   * keeps the slicer, and through it the table and its data: 12.5 MB at 100k rows until the
+   * timer fired, in a reading taken right after `destroy()`.)
+   */
+  timer?: unknown
 }
 
 const now = (): number =>
@@ -150,10 +156,11 @@ export function createSlicer(host: SlicerHost): Slicer {
     let wait = IDLE_MS
     while (task.state === 'running') {
       if (task.idle) {
-        // (Node: a timer that keeps no process alive.)
-        await new Promise((resolve) =>
-          (setTimeout(resolve, wait) as { unref?: () => void }).unref?.(),
-        )
+        await new Promise((resolve) => {
+          task.timer = setTimeout(resolve, wait)
+          // (Node: a timer that keeps no process alive.)
+          ;(task.timer as { unref?: () => void }).unref?.()
+        })
       } else await pause(task.feature)
       wait = 0
       if (task.state !== 'running') return
@@ -188,6 +195,13 @@ export function createSlicer(host: SlicerHost): Slicer {
     return task
   }
 
+  /** Cancels `task`: its job and (background work) its timer are let go of. */
+  function stop(task: Task) {
+    task.state = 'cancelled'
+    task.it = undefined
+    clearTimeout(task.timer as never)
+  }
+
   function result(task: Task): unknown {
     if (task.state === 'failed') throw task.value
     return task.state === 'done' ? task.value : undefined
@@ -214,8 +228,7 @@ export function createSlicer(host: SlicerHost): Slicer {
       const known = tasks.get(key)
       if (known?.state === 'running') {
         if (job) return
-        known.state = 'cancelled'
-        known.it = undefined
+        stop(known)
         running.delete(known)
       } else if (job) {
         const task = launch(key, job, feature, true)
@@ -234,16 +247,14 @@ export function createSlicer(host: SlicerHost): Slicer {
         // A job that ended (done or failed) and waits for its task (`drive`) keeps its result for
         // a later ask, as one that ended in time does.
         if (keep.has(task) || task.state !== 'running' || task.idle) continue
-        task.state = 'cancelled'
-        task.it = undefined
+        stop(task)
         running.delete(task)
         tasks.delete(task.key as object)
       }
     },
     cancel() {
       for (const task of running) {
-        task.state = 'cancelled'
-        task.it = undefined
+        stop(task)
         tasks.delete(task.key as object)
       }
       running.clear()

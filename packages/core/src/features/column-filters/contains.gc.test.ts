@@ -25,13 +25,26 @@ const { process, gc } = globalThis as unknown as {
 }
 if (typeof gc !== 'function') throw new Error('contains.gc.test.ts needs --expose-gc (core-memory)')
 
-/** JS heap + typed-array backing stores, after GCs until the array buffers stop changing. */
+const sleeper = new Int32Array(new SharedArrayBuffer(4))
+
+/**
+ * JS heap + typed-array backing stores, after GCs until the array buffers stop changing, then
+ * confirmed after a 25 ms pause (budgets/measure.ts `fullGc`, R5 Q5: on a busy machine V8
+ * releases a dead backing store late, through six to eight collections in a row; with the whole
+ * suite running alongside, a dead `Uint16Array` of a warm table was in a baseline here once in
+ * about ten runs, and 1,024 texts read 1.68 MB instead of 1.87).
+ */
 function used(): number {
   let last: Mem | undefined
-  for (let i = 1; i <= 12; i++) {
+  let confirming = false
+  for (let i = 1; i <= 14; i++) {
     gc?.()
     const m = process.memoryUsage()
-    if (i >= 4 && last && m.arrayBuffers === last.arrayBuffers) return m.heapUsed + m.arrayBuffers
+    if (i >= 4 && last && m.arrayBuffers === last.arrayBuffers) {
+      if (confirming) return m.heapUsed + m.arrayBuffers
+      Atomics.wait(sleeper, 0, 0, 25)
+      confirming = true
+    } else confirming = false
     last = m
   }
   const m = last as Mem
@@ -281,6 +294,8 @@ describe('contains memory at 100k rows (R2 N4, N5)', () => {
       await nextTask()
       const mb = (used() - before) / MB
       expect(t.getData()).toBe(data)
+      // (Nothing of this table is left for the next reading's baseline.)
+      t.destroy()
       return mb
     }
     const on = (t: ReturnType<typeof table>) => {
@@ -297,6 +312,8 @@ describe('contains memory at 100k rows (R2 N4, N5)', () => {
     const replaced = await once((t) => {
       on(t)
       t.setColumnFilter('c', { type: 'equals', value: 'City 1 XyXyXyXyXy' })
+      t.getRowModel()
+      t.setColumnFilter('c', undefined as never)
     })
     const emptied = await once((t) => {
       on(t)
@@ -316,6 +333,25 @@ describe('contains memory at 100k rows (R2 N4, N5)', () => {
     for (const mb of [cleared, replaced, emptied]) expect(mb).toBeLessThan(base + 0.1)
     // A destroyed table keeps no column values either.
     expect(destroyed).toBeLessThan(base + 0.1)
+  })
+
+  it('a table destroyed before its ids are made is collected with its data, at once (R5)', async () => {
+    // The background work waits on a timer; nothing reachable from that timer keeps the table.
+    const made = () => {
+      const data = rows(5_000)
+      const t = table(data)
+      t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+      expect(t.getRowModel().filteredCount).toBeGreaterThan(0)
+      t.destroy()
+      return [new WeakRef(data), new WeakRef(t)] as const
+    }
+    const [data, t] = made()
+    // One timer turn (a WeakRef keeps its target to the end of its task): the 32 ms of the
+    // work's timer have not passed.
+    await nextTask()
+    used()
+    expect(data.deref()).toBeUndefined()
+    expect(t.deref()).toBeUndefined()
   })
 
   it('an empty value lets go of strings kept per row (a column of distinct texts)', async () => {

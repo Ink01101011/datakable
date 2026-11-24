@@ -311,7 +311,9 @@ export function* toIds(
       f.texts = to.texts
       f.to = undefined
     }
-    yield
+    // (Not after the last step: suspended there until its next slice, the job kept the strings
+    // that the ids had just replaced.)
+    else yield
   }
 }
 
