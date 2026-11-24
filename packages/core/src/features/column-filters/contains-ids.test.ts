@@ -19,7 +19,7 @@ type R = { id: number; n: number; c: unknown }
 type Shape = {
   ids?: Uint8Array | Uint16Array | Uint32Array
   texts: unknown[]
-  to?: { r: number; f: Shape } | 0
+  to?: { r: number } | 0
 }
 
 /** A seeded PRNG (mulberry32): the runs are reproducible. */

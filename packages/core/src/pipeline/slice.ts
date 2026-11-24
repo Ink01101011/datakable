@@ -89,7 +89,7 @@ interface Task {
   state: 'running' | 'done' | 'failed' | 'cancelled'
   value: unknown
   /** Background work ({@link Slicer.idle}): {@link Slicer.end} leaves it running. */
-  readonly idle?: boolean
+  readonly idle: boolean | undefined
 }
 
 const now = (): number =>
@@ -144,8 +144,12 @@ export function createSlicer(host: SlicerHost): Slicer {
 
   async function drive(task: Task) {
     let late = false
+    // Background work waits on plain timers (no `DK_ENV_FALLBACK`: nothing waits for it).
+    let wait = IDLE_MS
     while (task.state === 'running') {
-      await pause(task.feature)
+      if (task.idle) await new Promise((resolve) => setTimeout(resolve, wait))
+      else await pause(task.feature)
+      wait = 0
       if (task.state !== 'running') return
       const start = now()
       advance(task, start + SLICE_MS)
@@ -155,21 +159,27 @@ export function createSlicer(host: SlicerHost): Slicer {
     }
     // A job that ended past its slice's deadline: the recompute that applies its result (a whole
     // pipeline run) gets a task of its own instead of lengthening this one (#130).
-    if (late) {
+    if (late && !task.idle) {
       await pause(task.feature)
       if (task.state === 'cancelled') return
     }
     running.delete(task)
-    host.done(task.trigger)
+    if (!task.idle) host.done(task.trigger)
   }
 
-  /** {@link Slicer.idle}: plain timers (no `DK_ENV_FALLBACK`: nothing waits for this work). */
-  async function drift(task: Task) {
-    for (let ms = IDLE_MS; task.state === 'running'; ms = 0) {
-      await new Promise((resolve) => setTimeout(resolve, ms))
-      if (task.state === 'running') advance(task, now() + SLICE_MS)
+  /** Starts the job for `key`; its task is driven once it is in `running`. */
+  function launch(key: object, job: SliceJob<unknown>, feature: string, idle?: boolean): Task {
+    const task: Task = {
+      key,
+      it: job(),
+      trigger: host.trigger(),
+      feature,
+      state: 'running',
+      value: undefined,
+      idle,
     }
-    running.delete(task)
+    tasks.set(key, task)
+    return task
   }
 
   function result(task: Task): unknown {
@@ -184,15 +194,7 @@ export function createSlicer(host: SlicerHost): Slicer {
         asked?.add(known)
         return result(known) as R | undefined
       }
-      const task: Task = {
-        key,
-        it: job(),
-        trigger: host.trigger(),
-        feature,
-        state: 'running',
-        value: undefined,
-      }
-      tasks.set(key, task)
+      const task = launch(key, job, feature)
       advance(task, host.enabled() ? now() + SLICE_MS : Number.POSITIVE_INFINITY)
       if (task.state === 'running') {
         running.add(task)
@@ -204,18 +206,9 @@ export function createSlicer(host: SlicerHost): Slicer {
     },
     idle(key, job, feature) {
       if (tasks.get(key)?.state === 'running') return
-      const task: Task = {
-        key,
-        it: job(),
-        trigger: host.trigger(),
-        feature,
-        state: 'running',
-        value: undefined,
-        idle: true,
-      }
-      tasks.set(key, task)
+      const task = launch(key, job, feature, true)
       running.add(task)
-      void drift(task)
+      void drive(task).catch(() => {})
     },
     begin() {
       asked = new Set()

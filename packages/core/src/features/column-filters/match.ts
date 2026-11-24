@@ -34,7 +34,7 @@ export type Compiled =
        * `contains`: background work for the table to start after the run ({@link toIds}), while
        * `live()` says that a filter still holds `keep`.
        */
-      readonly later?: (live: () => boolean) => Iterator<unknown, unknown, undefined>
+      readonly later?: ((live: () => boolean) => Iterator<unknown, unknown, undefined>) | undefined
       /**
        * `contains`: filters `rows[0..n)` into `out` itself and returns the count. A cell that is
        * not a string goes to `other` (true: it matches).
@@ -97,11 +97,11 @@ interface Folds {
   ids?: Ids
   texts: (string | undefined)[]
   /**
-   * A string per row: the ids in the making ({@link toIds}: `f`, with the ids of the texts met
-   * so far in `seen`, up to row `r`), `0` when the column keeps its strings (too many distinct
-   * texts for ids to pay).
+   * A string per row: the ids in the making ({@link toIds}: the cells up to row `r` in the
+   * shape with ids, and the id of each text met so far in `seen`), `0` when the column keeps
+   * its strings (too many distinct texts for ids to pay).
    */
-  to?: { f: Folds; seen: Map<string, number>; r: number } | 0 | undefined
+  to?: (Folds & { seen: Map<string, number>; r: number }) | 0 | undefined
 }
 
 /** One byte per row up to 255 texts, two up to 65,535. */
@@ -247,8 +247,6 @@ const byIds =
     return k
   }
 
-const never = () => false
-
 /**
  * The job that gives a column of one folded string per row its ids, in slices between keystrokes
  * (R5: made within the first keystroke, a lookup per row cost that keystroke up to 18 ms where a
@@ -267,19 +265,21 @@ export function* toIds(
   live: () => boolean,
 ): Generator<undefined, void, undefined> {
   const n = values.length
-  f.to ??= { f: { ids: new Uint8Array(n), texts: [undefined] }, seen: new Map(), r: 0 }
+  // (Never `0` here: no job is made for a column that keeps its strings.)
+  f.to ||= { ids: new Uint8Array(n), texts: [undefined], seen: new Map(), r: 0 }
   const to = f.to
-  if (!to) return
-  const run = byIds(to.f, values, needle, to.seen, f.texts)
+  const run = byIds(to, values, needle, to.seen, f.texts)
   const rows = new Uint32Array(STEP)
   while (f.to === to && live()) {
-    const m = Math.min(STEP, n - to.r)
-    for (let i = 0; i < m; i++) rows[i] = to.r++
-    run(rows, m, rows, never)
-    if (to.f.texts.length > MOST * n) f.to = 0
+    let m = 0
+    while (m < STEP && to.r < n) rows[m++] = to.r++
+    // (Kept in place: nothing reads what matched. A cell that is not a string keeps no id.)
+    run(rows, m, rows, () => false)
+    if (to.texts.length > MOST * n) f.to = 0
     else if (to.r === n) {
-      f.ids = to.f.ids as Ids
-      f.texts = to.f.texts
+      // The ids and their strings replace the strings per row.
+      f.ids = to.ids as Ids
+      f.texts = to.texts
       f.to = undefined
     }
     yield
@@ -311,7 +311,7 @@ function contains(fv: unknown, values: ColumnValues): Compiled {
     kind: 'test',
     expected: 'string',
     keep: f,
-    ...(f.ids || f.to === 0 ? undefined : { later: (live) => toIds(f, values, needle, live) }),
+    later: f.ids || f.to === 0 ? undefined : (live) => toIds(f, values, needle, live),
     // A whole cell that is not a string, or an element of an array cell.
     test: (e) => (typeof e !== 'string' ? BAD : fold(e).includes(needle) ? MATCH : NO),
     // Two loops, each small: V8 compiles a small hot loop within a keystroke or two (the two
