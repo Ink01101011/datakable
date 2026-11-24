@@ -36,3 +36,56 @@ it(`the first table of a process, 64 rows, built and destroyed: ≤ ${FIRST_TABL
   console.info(`[§9.3 memory] the first table of a process, destroyed: ${mb.toFixed(2)} MB`)
   expect(mb).toBeLessThanOrEqual(FIRST_TABLE_MB)
 })
+
+// R4 P3 (2.3.0): state sized to the largest data a process has seen, built on first use and
+// never freed (a module-level array of `data.length` entries, replaced only by a longer one).
+// The 64 rows above do not show it, and in the memory budgets it is part of the first 100k
+// scenario's warm residual alone, under that cap. So the same table at 100k rows, then at 200k,
+// each with data of its own that is released with it:
+// - after the 100k rows stays the code that a large run compiles and nothing sized to the rows:
+//   -0.04 to 0.34 MB in 6 runs;
+// - the 200k rows, twice as many as any table before, leave nothing more: 0.05-0.07 MB in 6 runs.
+// An array of one entry per row of the largest data fails both (0.76 MB for 100k rows, 0.76 MB
+// more for 200k), one built for the first large table and kept fails the first.
+
+/** What the first 100k-row table of a process may leave behind, after the small one, in MB. */
+const LARGE_TABLE_MB = 0.5
+
+/** What a destroyed table twice as large as any before it may leave behind, in MB. */
+const LARGER_TABLE_MB = 0.25
+
+/** The scenario above on `rows` rows of its own, table and data released. */
+async function builtAndDestroyed(rows: number) {
+  const data = mixedUsers(rows)
+  const t = createTable({
+    data,
+    rowKey: 'id',
+    features: createDefaultFeatures(),
+    onDiagnostic() {},
+  })
+  t.getRowModel()
+  t.setColumnFilter('age', { type: 'range', value: { min: 20 } })
+  t.setColumnFilter('city', { type: 'contains', value: 'a' })
+  t.toggleSort('name')
+  // The collation ranks of the names are built in slices.
+  for (let k = 0; k < 400 && t.getRowModel().status === 'pending'; k++) {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  expect(t.getRowModel().status).not.toBe('pending')
+  await expect(t.setSearch('usr')).resolves.toEqual({ status: 'applied' })
+  expect(t.getRowModel().filteredCount).toBeGreaterThan(0)
+  t.destroy()
+}
+
+it(`a 100k-row table, then a 200k-row one, built and destroyed: ≤ ${LARGE_TABLE_MB} and ≤ ${LARGER_TABLE_MB} MB`, async () => {
+  const first = await settledHeap()
+  await builtAndDestroyed(100_000)
+  const before = await settledHeap()
+  const large = (before - first) / MB
+  console.info(`[§9.3 memory] a 100k-row table after the first, destroyed: ${large.toFixed(2)} MB`)
+  await builtAndDestroyed(200_000)
+  const larger = ((await settledHeap()) - before) / MB
+  console.info(`[§9.3 memory] a 200k-row table after it, destroyed: ${larger.toFixed(2)} MB`)
+  expect(large).toBeLessThanOrEqual(LARGE_TABLE_MB)
+  expect(larger).toBeLessThanOrEqual(LARGER_TABLE_MB)
+})

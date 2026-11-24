@@ -120,7 +120,9 @@ export async function settledHeap(): Promise<number> {
  * - the baseline may exceed the reading taken before the warm-up by at most
  *   {@link WARM_RESIDUAL_MB}: more means that destroyed tables leave state behind.
  * State of a fixed size that each table replaces is in neither (the small table has it too): the
- * first table of a process shows it, first-table.budget.test.ts.
+ * first table of a process shows it, first-table.budget.test.ts. So does that file for state
+ * sized to the largest data seen and never freed (R4 P3): here it is in the residual of the first
+ * 100k scenario only, 0.76 MB under a cap that is 0.14 MB above the largest residual measured.
  */
 export async function measureWarm<D extends readonly unknown[], V>(
   data: D,

@@ -376,7 +376,7 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
   // contains filters and a one-word query; (e): one string sort with a filter and a query; (f): the
   // same with a contains filter and two keystrokes (R F1, 2.3.0); (g): (f) sorted by a number
   // column instead (R2 N1, 2.3.0). The data's strings are internalized first (see #136 above): the
-  // reading is the table's. Warm readings (measureWarm): (a) 3.88, (b) 3.63, (c) 3.79 MB.
+  // reading is the table's. Warm readings (measureWarm): (a) 3.88, (b) 3.63, (c) 3.79, (g) 4.41 MB.
   const SETTLE_TURNS = 200
   /** Waits until no sliced job (collation ranks) is pending: the reading is of the sorted model. */
   const settled = async (t: { getRowModel(): { status: string } }) => {
@@ -428,16 +428,17 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
       ['usr', 'user'],
     ],
   ] as const) {
-    // #135 (d), (e), (f) do not fit yet, and (d)-(g) stay skipped (#135 stays open; budget and spec
-    // unchanged, owner 2026-11-24). Warm readings here, the four made live in a scratch copy:
-    // (d) 5.65, (e) 5.01, (f) 5.55, (g) 4.41 MB; 2.2.0 read 10.72, 6.35, 10.28 and 7.86 MB in the
-    // same scenarios (warm, outside the harness). (g) reads under 5 MB since R3: a `contains`
-    // filter over six cities keeps a byte per row, not a pointer per row (0.67 MB less). Of a
-    // string sort by `name` (100k distinct) are left the column's values (0.76 MB, kept by the
-    // column cache and read by the next data version's ranks) and its ranks (0.38 MB, 4 bytes per
-    // row above 65,535 distinct strings); of a `contains` filter, the column's values and an id
-    // per row.
-    const test = /^\((d|e|f|g)\)/.test(label) ? it.skip : it
+    // #135 (d), (e), (f) do not fit yet and stay skipped (#135 stays open; budget and spec
+    // unchanged, owner 2026-11-24). (g) is held to the budget (owner 2026-11-25): 4.41 MB in file
+    // order and 4.48 MB on its own, 3 runs each. Warm readings of the other three, made live in a
+    // scratch copy: (d) 5.65, (e) 5.01, (f) 5.55 MB; 2.2.0 read 10.72, 6.35, 10.28 and, for (g),
+    // 7.86 MB in the same scenarios (warm, outside the harness). (g) reads under 5 MB since R3: a
+    // `contains` filter over six cities keeps a byte per row, not a pointer per row (0.67 MB
+    // less). Of a string sort by `name` (100k distinct) are left the column's values (0.76 MB,
+    // kept by the column cache and read by the next data version's ranks) and its ranks (0.38 MB,
+    // 4 bytes per row above 65,535 distinct strings); of a `contains` filter, the column's values
+    // and an id per row.
+    const test = /^\((d|e|f)\)/.test(label) ? it.skip : it
     test(`#135 ${label}, data internalized first: ≤ ${BUDGET_MB} MB`, async () => {
       const fresh = () => internalized<PvtRow>(make())
       const data = fresh()
