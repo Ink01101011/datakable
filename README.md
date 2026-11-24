@@ -30,16 +30,20 @@ Each point is checked by a test, a budget or a script in this repository.
 
 - **At most 5 MB of table state at 100,000 rows.** CI fails when a memory scenario (filters,
   sorts, searches, zero-config tables) keeps more than 5 MB beyond the data:
-  [`budgets/memory.budget.test.ts`](budgets/memory.budget.test.ts). The scenarios, their readings
-  and the combinations not held yet (#135) are listed in
-  [Performance](docs/how-to-use/performance.md#budgets).
+  [`budgets/memory.budget.test.ts`](budgets/memory.budget.test.ts), 26 scenarios, the largest
+  reading 4.62 MB. The scenarios, their readings and the combinations not held yet (#135) are
+  listed in [Performance](docs/how-to-use/performance.md#budgets).
 - **No task over 50 ms.** Building the search index and sorting strings at 100k rows run in
   slices: the release gate (`pnpm check:budgets`) fails a longest task over 50 ms, and a type,
   sort or page response at 10k rows of 100 ms or more, under a 4x CPU throttle
   ([`budgets/interaction.budget.test.ts`](budgets/interaction.budget.test.ts); shared CI runners
-  print these timings instead of failing on them).
+  print these timings instead of failing on them). In the 2.3.0 run the longest task read 31.5 ms
+  (median of 5 processes, sorting 100k strings).
 - **A bundle size that cannot creep.** Each entry point has a gzip size limit that CI enforces
-  ([`scripts/size-limits.mjs`](scripts/size-limits.mjs)); raising one needs a stated reason.
+  ([`scripts/size-limits.mjs`](scripts/size-limits.mjs)); raising one needs a stated reason. In
+  2.3.0, without React and the dependencies: 14.81 KB for `createTable` from `@datakable/core`,
+  36.02 KB for `<DataTable />` with every feature
+  ([all entries](docs/how-to-use/performance.md#budgets)).
 - **Exact results.** What the table caches between keystrokes and data versions (search scores
   and words, collation ranks, `contains` folds) is tested against a table computed from scratch,
   over randomised sequences of edits. The search engine upgrade is tested against results

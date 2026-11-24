@@ -17,14 +17,18 @@ Each point is checked by a test, a budget or a script in the repository.
 
 - **At most 5 MB of table state at 100,000 rows.** CI fails when a memory scenario keeps more
   than 5 MB beyond the data
-  ([`budgets/memory.budget.test.ts`](../budgets/memory.budget.test.ts)). The scenarios, their
-  readings and the combinations not held yet are in [Performance](how-to-use/performance.md#budgets).
+  ([`budgets/memory.budget.test.ts`](../budgets/memory.budget.test.ts), 26 scenarios, the largest
+  reading 4.62 MB). The scenarios, their readings and the combinations not held yet are in
+  [Performance](how-to-use/performance.md#budgets).
 - **No task over 50 ms.** Building the search index and sorting strings at 100k rows run in
   slices; the release gate fails a longest task over 50 ms, and a type, sort or page response at
   10k rows of 100 ms or more, under a 4x CPU throttle
-  ([`budgets/interaction.budget.test.ts`](../budgets/interaction.budget.test.ts)).
+  ([`budgets/interaction.budget.test.ts`](../budgets/interaction.budget.test.ts)). In the 2.3.0
+  run the longest task read 31.5 ms (median of 5 processes, sorting 100k strings).
 - **A bundle size that cannot creep.** Each entry point has a gzip size limit that CI enforces
-  ([`scripts/size-limits.mjs`](../scripts/size-limits.mjs)).
+  ([`scripts/size-limits.mjs`](../scripts/size-limits.mjs)): in 2.3.0, 14.81 KB for `createTable`
+  from `@datakable/core` and 36.02 KB for `<DataTable />` with every feature, without React and
+  the dependencies ([all entries](how-to-use/performance.md#budgets)).
 - **Exact results.** What the table caches between keystrokes and data versions is tested against
   a table computed from scratch, over randomised sequences of edits.
 - **Typed, documented diagnostics.** Every `DK_*` code has a section in the

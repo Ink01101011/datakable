@@ -94,8 +94,8 @@ table.clearSearch() // empties input and query: every row again
   ex-search's word index, the word offsets of each cell of two words or more, about 1 byte per
   word of such a cell (a cell of one word costs nothing). Later keystrokes split no cell again: a
   one-word keystroke over 100k rows of `name N` values plus two numbers takes about 30 ms instead
-  of about 55 ms in 2.1 in our benchmark. The first one-word query, which also finds and counts
-  the words, takes about as long as in 2.1 there (110 ms against 108 ms) and 15–16 % less on 4
+  of about 55 ms in 2.1.1 in our benchmark. The first one-word query, which also finds and counts
+  the words, takes about as long as in 2.1.1 there (110 ms against 108 ms) and 15–16 % less on 4
   columns of two- or three-word text. A new data array finds them again, on its first one-word
   query.
 - **Repeated values are scored once.** Rows are matched in blocks; in a block of 1,024 rows or
@@ -109,10 +109,10 @@ table.clearSearch() // empties input and query: every row again
   MiB: 10 bytes per data row for the scores kept between keystrokes, up to 4 bytes per hit, and
   the kept words and repeated-value ids in what is left (about 0.66 MiB at 100k rows, 1.3 MiB at
   50k, none from about 150k rows). The rows whose words do not fit have them found again on every
-  one-word keystroke, as in 2.1, with the same results. This keeps the §9.3 scenarios within 5 MB
+  one-word keystroke, as in 2.1.1, with the same results. This keeps the §9.3 scenarios within 5 MB
   at 100k rows: for example filter + sort + one-word queries over 4 columns of two- or three-word
   text take 3.72 MB, over one 30-word column 3.71 MB. A query with spaces keeps nothing beyond the
-  scores. The gain per steady one-word keystroke depends on the text; at 100k rows against 2.1 in
+  scores. The gain per steady one-word keystroke depends on the text; at 100k rows against 2.1.1 in
   our benchmark: about 46 % for one column of short values, 36 % for 4 columns of two- or
   three-word text from a 400-word vocabulary and 50 % for 4 such columns from 9 words (values that
   repeat), 46 % for distinct 30-word cells and 42 % for distinct 100-word cells. A query with
@@ -367,7 +367,7 @@ await table.setSearch('somchia') // a typo: found up to 50,000 rows, not above
   Node on an Apple M-series laptop, no CPU throttle, production build, median of 5 processes),
   one-word keystrokes took about 30 ms with typo matching and 19 ms with `fuzzyMaxRows: 50_000`.
   The table's memory for filter + sort + a one-word query at 100k rows is 3.79 MB with typo
-  matching and 2.58 MB above the limit (no word index; the memory budget's readings, see
+  matching and 2.61 MB above the limit (no word index; the memory budget's readings, see
   [Performance](performance.md#budgets)). Pick the row count above which a keystroke feels slow on the devices your users have (a
   phone is several times slower than this laptop), and keep typo matching where your users rely
   on it (names, addresses). Omitted, typo matching stays on at every size, as before.

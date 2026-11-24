@@ -192,8 +192,8 @@ two shapes:
   ids within the first keystroke. Any other column answers its first keystroke from a folded
   string per row and gets its ids afterwards, as background work of the table between
   keystrokes: the work changes no result, and stops when the filter is cleared or replaced, when
-  the data changes and at `destroy()`. A table rendered on the server by `useDataTable` or
-  `<DataTable />` starts none.
+  the data changes and at `destroy()`. It runs in Node too, on timers that keep no process alive;
+  a table rendered on the server by `useDataTable` or `<DataTable />` starts none.
 - **A column where more than about three quarters of the rows hold a text of their own** (e-mail
   addresses, names) keeps a folded string per row, as before 2.3.0: there, ids would make no
   keystroke faster.
@@ -201,8 +201,8 @@ two shapes:
 A filter that is cleared, or replaced by another kind, lets go of its folded cells: the next full
 garbage collection frees them, and a filter typed back before that finds them. Typed back after a
 collection, the filter folds its column again. A filter whose value is empty (`''`) keeps the
-ids and their strings, and lets go of folded strings kept per row in the same way. The memory and time each shape takes are in
-[Performance](performance.md#budgets).
+ids and their strings, and lets go of folded strings kept per row in the same way. The memory
+and time each shape takes are in [Performance](performance.md#budgets).
 
 ## Server mode
 

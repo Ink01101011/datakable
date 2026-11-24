@@ -8,19 +8,32 @@ references, pagination or server mode for large data, and imports that bundle on
 ## Budgets
 
 These are acceptance targets of the [design spec](../superpowers/specs/2026-10-12-core-api-design.md)
-(§9.3), enforced in CI against the built packages in production mode.
+(§9.3), checked by `pnpm check:budgets` against the built packages in production mode. CI fails on
+the memory and batch budgets and on the size limits below; the two timing budgets fail the release
+gate, run on the maintainer's machine, while shared CI runners (several times slower and noisy)
+print them without failing.
 
 | Budget | Target |
 | --- | --- |
-| `@datakable/core` `createTable` (gzip) | ≤ 15 KB |
-| `@datakable/core` `createTable` + `columnFilters` + `sorting` + `pagination` (gzip) | ≤ 24 KB |
-| `datakable` `createTable`, default preset (gzip) | ≤ 27 KB |
-| `datakable/react` `useDataTable`, default preset + hook (gzip) | ≤ 28.5 KB |
-| `datakable/react` `<DataTable />`, default preset + component (gzip) | ≤ 32.5 KB |
 | Pipeline memory at 100k rows, excluding the data itself | ≤ 5 MB (paginated, unpaginated and with a client search) |
 | Interaction (type, sort, page) on 10k rows, client mode, 4x CPU throttle | < 100 ms |
 | Longest task while building the search projection for 100k rows | ≤ 50 ms |
 | Interceptor overhead per column batch vs a raw loop | ≤ +10% |
+
+Bundle sizes are held by a limit per entry in
+[`scripts/size-limits.mjs`](../../scripts/size-limits.mjs), a ratchet that CI enforces: an entry
+that grows past it fails, and raising one needs a stated reason. The spec's targets are printed
+next to them by `pnpm size`, not enforced; the entries with features are above them. Sizes of
+2.3.0 (gzip, `pnpm check:size`):
+
+| Entry | Size | Limit (CI) | Spec target |
+| --- | --- | --- | --- |
+| `@datakable/core` `createTable` | 14.81 KB | 15 KB | ≤ 15 KB |
+| `@datakable/core` `createTable` + `columnFilters` + `sorting` + `pagination` | 25.88 KB | 26 KB | ≤ 24 KB |
+| `@datakable/core` the same + `search` | 30.11 KB | 30.25 KB | none |
+| `datakable` `createTable`, default preset | 30.41 KB | 30.5 KB | ≤ 27 KB |
+| `datakable/react` `useDataTable`, default preset + hook | 32.10 KB | 32.25 KB | ≤ 28.5 KB |
+| `datakable/react` `<DataTable />`, default preset + component | 36.02 KB | 36.25 KB | ≤ 32.5 KB |
 
 The memory budget is checked at 100k rows in these combinations (`budgets/memory.budget.test.ts`,
 measured on the built packages in Node, production mode, with the default preset):
@@ -204,8 +217,16 @@ pnpm check:budgets  # sizes against their limits, then the memory and interactio
   booleans, dates, arrays, nested objects), measured in Node, production build.
 - **Sorting** picks a stable algorithm per sort from one scan of the keys (`algorithm: 'auto'`):
   integer and date keys go to tim / counting / radix sort, and from 10k rows a string column is
-  sorted by precomputed collation ranks instead of calling `Intl.Collator` per comparison. See
+  sorted by precomputed collation ranks instead of calling `Intl.Collator` per comparison. The
+  ranks take 1, 2 or 4 bytes per row, and a sort by one such column counts them where they are:
+  re-sorting 100k distinct names the other way takes 1.0 ms (4.5 ms in 2.2.0). See
   [Sorting](sorting.md).
+- **`contains` filters** fold each cell once per data array (lower case, NFC) and keep the folded
+  cells, so a keystroke folds nothing. A column whose texts repeat keeps an id per row into one
+  folded string per distinct text and matches each distinct text once per keystroke; a column of
+  mostly distinct texts keeps a folded string per row. A cleared filter's cells are freed by the
+  next full garbage collection. See "What changed in 2.3.0" above and
+  [Column filters](column-filters.md#what-a-contains-filter-keeps).
 - **Time-slicing.** Work that can take more than 50 ms on large data (the search projection,
   including formatting the searchable columns, and the collation ranks) runs in slices of a few
   milliseconds, yielding through `scheduler.yield()` (or `setTimeout` where it is missing,
@@ -213,7 +234,9 @@ pnpm check:budgets  # sizes against their limits, then the memory and interactio
   rows with `status: 'pending'`, and it updates when the work is done. When the last slice ran
   past its time, the pipeline run that applies the result waits for the next task instead of
   lengthening that one. Slicing only happens in the browser after the first row model; the server
-  and the first render compute synchronously.
+  and the first render compute synchronously. The background work of a `contains` filter (its
+  ids, see above) is not part of the row model: it runs on timers after the run, in Node too,
+  and not for a table deferred on the server.
 - **Cell callbacks per column, not per cell.** Your `format`, `accessor`, filter `fn` and `sortBy`
   run in one `column:batch` per column per pipeline run, with an inline `try/catch`; interceptors
   and the error boundary see one call per column (when search formats a column time-sliced, one

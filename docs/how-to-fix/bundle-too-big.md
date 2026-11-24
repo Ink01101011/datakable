@@ -19,20 +19,21 @@ install and development code that a production build should remove.
 
 For reference, CI fails when an entry of DataKable's own code (minified + gzip, production,
 without its dependencies and React) grows past its size limit in
-[`scripts/size-limits.mjs`](../../scripts/size-limits.mjs). The design spec's targets for the
-same entries are below; `pnpm size` prints each entry's size against both, and the entries with
-features are above their spec target (raising a limit needs a stated reason):
+[`scripts/size-limits.mjs`](../../scripts/size-limits.mjs); raising a limit needs a stated reason.
+`pnpm size` prints each entry's size against its limit and against the design spec's target,
+which is not enforced: the entries with features are above it. In 2.3.0:
 
-| Import | Spec target |
-|---|---|
-| `@datakable/core`: `createTable` | ≤ 15 KB |
-| `@datakable/core`: `createTable` + `columnFilters` + `sorting` + `pagination` | ≤ 24 KB |
-| `datakable`: `createTable` (default preset) | ≤ 27 KB |
-| `datakable/react`: `useDataTable` (default preset) | ≤ 28.5 KB |
-| `datakable/react`: `<DataTable />` (default preset) | ≤ 32.5 KB |
+| Import | Size | Limit (CI) | Spec target |
+|---|---|---|---|
+| `@datakable/core`: `createTable` | 14.81 KB | 15 KB | ≤ 15 KB |
+| `@datakable/core`: `createTable` + `columnFilters` + `sorting` + `pagination` | 25.88 KB | 26 KB | ≤ 24 KB |
+| `datakable`: `createTable` (default preset) | 30.41 KB | 30.5 KB | ≤ 27 KB |
+| `datakable/react`: `useDataTable` (default preset) | 32.10 KB | 32.25 KB | ≤ 28.5 KB |
+| `datakable/react`: `<DataTable />` (default preset) | 36.02 KB | 36.25 KB | ≤ 32.5 KB |
 
-The dependencies add about 3.7 KB for search (`ex-search`), 0.8 KB for search typing
-(`kk-debounce`) and 1.2–2.4 KB for sorting (`exsorted`), gzip.
+The dependencies add, gzip: 8.75 KB for search (ex-search 2.2.0's `ExSearch` and `Scorer`),
+0.72 KB for search typing (`kk-debounce`) and 2.90 KB for sorting (`exsorted`'s tim, radix and
+counting sorts).
 
 ## Fix: install only what you use
 

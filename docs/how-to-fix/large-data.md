@@ -25,6 +25,10 @@ make it redo work or keep everything in memory.
   use (numbers as `Float64Array`), and released when the data array changes.
 - The search matcher is built per data and columns, not per keystroke, and its work at large sizes
   is time-sliced (`status: 'pending'` meanwhile) so input stays responsive.
+- A sorted string column keeps collation ranks of 1, 2 or 4 bytes per row; a `contains` filter
+  keeps an id per row into its column's distinct folded texts when they repeat, a folded string
+  per row otherwise, and lets go of them once it is cleared
+  ([Column filters](../how-to-use/column-filters.md#what-a-contains-filter-keeps)).
 - Diagnostics keep the last 100; `getInvalidRows()` keeps indices and issues, not copies of rows.
 - CI holds the pipeline's memory at 100,000 rows (without the data itself) to **5 MB** or less —
   paginated, unpaginated and searching, in the combinations listed in
