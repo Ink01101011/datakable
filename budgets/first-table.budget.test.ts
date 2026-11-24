@@ -9,7 +9,7 @@ import { mixedUsers } from './mixed-users'
 // table replaces would then be in each baseline and in no reading. Here nothing has run before
 // (each budget file has its own process): a small table of the 10-column zero-config shape with
 // a filter, a sort and a query is built and destroyed, and what stays is the library's one-time
-// cost (compiled code, module state): 0.50 MB in 3 runs. One 100k-entry array more (0.76 MB) fails.
+// cost (compiled code, module state): 0.51 MB in 11 runs. One 100k-entry array more (0.76 MB) fails.
 
 /** What the first table of a process may leave behind, in MB. */
 const FIRST_TABLE_MB = 0.75
@@ -43,8 +43,10 @@ it(`the first table of a process, 64 rows, built and destroyed: ≤ ${FIRST_TABL
 // scenario's warm residual alone, under that cap. So the same table at 100k rows, then at 200k,
 // each with data of its own that is released with it:
 // - after the 100k rows stays the code that a large run compiles and nothing sized to the rows:
-//   -0.04 to 0.36 MB in 11 runs;
-// - the 200k rows, twice as many as any table before, leave nothing more: 0.05-0.11 MB in 11
+//   0.32 to 0.34 MB in 11 runs (R5 Q4: it read -0.04 to 0.36, in two groups, until a reading was
+//   confirmed after a pause, budgets/measure.ts `fullGc`; a mutant that keeps 0.19 MB per table,
+//   which the lower group let pass, now fails in 11 runs of 11, at 0.52-0.53 MB);
+// - the 200k rows, twice as many as any table before, leave nothing more: 0.06-0.10 MB in 11
 //   runs.
 // An array of one entry per row of the largest data fails both (0.76 MB for 100k rows, 0.76 MB
 // more for 200k), one built for the first large table and kept fails the first.

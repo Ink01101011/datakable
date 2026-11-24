@@ -278,8 +278,8 @@ const byIds =
 
 /**
  * The job that gives a column of one folded string per row its ids, in slices between keystrokes
- * (R5: made within the first keystroke, a lookup per row cost that keystroke up to 18 ms where a
- * string per row takes 7 to 9). It is the run of a column with ids ({@link byIds}) over
+ * (R5: made within the first keystroke, a lookup per row cost that keystroke 10 to 17 ms where a
+ * string per row takes 5 to 8). It is the run of a column with ids ({@link byIds}) over
  * {@link STEP} rows at a time, with the needle of the keystroke that asked: the loop that the
  * next keystroke runs is then compiled when it arrives (run for the first time by that
  * keystroke, it took 1.8 ms instead of 0.8). It takes the strings already folded and folds a

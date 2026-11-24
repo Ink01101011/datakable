@@ -31,7 +31,7 @@ make it redo work or keep everything in memory.
   [Performance](../how-to-use/performance.md#budgets). Not held to it yet (#135): a sort by a
   string column of many distinct values together with a filter and a query (5.0 to 5.7 MB), and a
   `contains` filter over a column of many distinct mixed-case texts together with a query and a
-  sort (5.3 to 8.1 MB measured; 8.1 to 8.3 MB in 2.2.0).
+  sort (5.3 to 7.4 MB measured; 8.1 to 8.3 MB in 2.2.0).
 
 ## Fixes
 

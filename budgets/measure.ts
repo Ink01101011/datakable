@@ -96,7 +96,7 @@ let measured: { destroy?: () => void } | undefined
 /**
  * What a scenario's warm-up may leave behind, in MB ({@link measureWarm}): the baseline less the
  * reading taken before the warm-up. It is the library's one-time cost for the scenario (compiled
- * code, lazily built module state): 0.44-1.12 MB for a scenario run on its own, at most 0.62 MB
+ * code, lazily built module state): 0.44-1.13 MB for a scenario run on its own, at most 0.62 MB
  * after the others in the file (3 runs each). A table that kept one 100k-entry array after its
  * `destroy()` (0.76 MB) reads 4.6 MB more.
  */

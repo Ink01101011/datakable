@@ -8,8 +8,8 @@ import { columnFilters } from './index'
 // R5 (2.3.0): a `contains` filter answers its first keystroke from one folded string per row,
 // the fastest pass over cells not folded yet, and the column gets its ids (one folded string per
 // distinct text, 1, 2 or 4 bytes per row) afterwards, in slices between keystrokes. Made within
-// the first keystroke, the ids cost it a Map lookup per row: 12 to 18 ms at 100k rows of 20,000
-// to 70,000 distinct texts where a string per row takes 7 to 9 (owner rule: no slowdown traded
+// the first keystroke, the ids cost it a Map lookup per row: 10 to 17 ms at 100k rows of 20,000
+// to 71,000 distinct texts where a string per row takes 5 to 8 (owner rule: no slowdown traded
 // for memory). Only a column of few texts gets its ids at once (its lookups are cheap). A column
 // that an estimate from the sampled cells reads as mostly distinct starts no work, and one
 // counted past three quarters of its rows distinct keeps its strings.

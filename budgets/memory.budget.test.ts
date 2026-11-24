@@ -376,7 +376,7 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
   // contains filters and a one-word query; (e): one string sort with a filter and a query; (f): the
   // same with a contains filter and two keystrokes (R F1, 2.3.0); (g): (f) sorted by a number
   // column instead (R2 N1, 2.3.0). The data's strings are internalized first (see #136 above): the
-  // reading is the table's. Warm readings (measureWarm): (a) 3.88, (b) 3.63, (c) 3.79, (g) 4.41 MB.
+  // reading is the table's. Warm readings (measureWarm): (a) 3.88, (b) 3.61, (c) 3.79, (g) 4.41 MB.
   const SETTLE_TURNS = 200
   /** Waits until no sliced job (collation ranks) is pending: the reading is of the sorted model. */
   const settled = async (t: { getRowModel(): { status: string } }) => {
