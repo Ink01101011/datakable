@@ -443,8 +443,11 @@ describe('contains: the shape follows how many texts are distinct (R4 P2)', () =
 
   for (const p of [0, 1, 2, 5, 20, 50]) {
     it(`${p} % of the rows one text, the others distinct: a string per row, no lookup per row`, () => {
-      // One fold per distinct text all the same: the rows of 'N/A', the text the sample read
-      // most often, share its folded string.
+      // One fold per distinct text all the same where 'N/A', the text the sample read most
+      // often, holds an eighth of the sampled cells or more: its rows share its folded string.
+      // R5: below that (1, 2 and 5 %) each row is folded for itself. Finding the rows of a rare
+      // text was a pass over the column that cost the first keystroke more than the folds it
+      // saved (100k rows, 1 % of them one text: 7.3 ms against 6.9 without that text).
       const data = Array.from({ length: 20_000 }, (_, i) => ({
         id: i,
         n: 0,
@@ -459,7 +462,7 @@ describe('contains: the shape follows how many texts are distinct (R4 P2)', () =
       const before = get.mock.calls.length
       t.setColumnFilter('c', { type: 'contains', value: 'l1' })
       const got = ids(t)
-      expect(count.calls).toBe(distinct + 1)
+      expect(count.calls).toBe((p < 12.5 ? 20_000 : distinct) + 1)
       expect(get.mock.calls.length - before).toBeLessThan(1_024 + 100)
       expect(held()[0]?.ids).toBeUndefined()
       expect(held()[0]?.texts).toHaveLength(20_000)

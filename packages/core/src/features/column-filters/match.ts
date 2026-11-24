@@ -168,15 +168,18 @@ const FEW = 64
 const MOST = 0.75
 
 /**
- * The folded cells of `values` before their first run, in the shape that {@link SAMPLE} cells
- * read at pseudo-random rows call for (MINSTD, a fixed seed: evenly or golden-ratio spaced rows
- * step in phase with a periodic column and see no repeat; a text read again at the row it was
- * first read at is no repeat):
- * - at most {@link FEW} texts read: ids at once (their lookups are few and cheap);
- * - else a string per row, the rows of the text read most often sharing one string, and the
- *   ids made afterwards ({@link toIds}), unless the column looks mostly distinct: then no
- *   work is started (100k e-mail addresses with a placeholder in 5 % of the rows, counted up
- *   to 75,000 texts only to give up, answered the third keystroke in 1.26 ms instead of 1.07).
+ * Reads {@link SAMPLE} cells of `values` at pseudo-random rows (MINSTD, a fixed seed: evenly or
+ * golden-ratio spaced rows step in phase with a periodic column and see no repeat; a text read
+ * again at the row it was first read at is no repeat) and returns the shape that the column's
+ * folded cells start in ({@link Folds}):
+ * - `true`, at most {@link FEW} texts read: ids at once (their lookups are few and cheap);
+ * - else a string per row, with the text read most often if it holds at least an eighth of the
+ *   cells (its rows then share one string; finding them is a pass over the column, 0.7 to
+ *   1.5 ms at 100k rows, which a rarer text does not repay in folds saved) and whether the
+ *   column looks mostly distinct. If not, its ids are made afterwards ({@link toIds}); if so,
+ *   no work is started (100k e-mail addresses with a placeholder in 5 % of the rows, counted
+ *   up to 75,000 texts only to give up, answered the third keystroke in 1.26 ms instead of
+ *   1.07).
  *
  * "Mostly distinct" is an estimate of the distinct texts of the whole column. The cells whose
  * text the sample read once stand for the rows of rare texts; the texts it read exactly twice
@@ -186,7 +189,7 @@ const MOST = 0.75
  * values among distinct ones fill the "twice" count), it is counted exactly by {@link toIds}:
  * the estimate decides no keystroke's speed.
  */
-function begin(values: ColumnValues): Folds {
+function begin(values: ColumnValues): true | [top: string | undefined, distinct: boolean] {
   const n = values.length
   /** Per text: the row it was read at (once), or minus the number of rows (-2, -3, ...). */
   const at = new Map<string, number>()
@@ -211,8 +214,7 @@ function begin(values: ColumnValues): Folds {
       }
     }
   }
-  if (at.size <= FEW) return { ids: new Uint8Array(n), texts: [undefined] }
-  const f: Folds = { texts: new Array<string | undefined>(n) }
+  if (at.size <= FEW) return true
   let once = 0
   let twice = 0
   for (const c of at.values()) {
@@ -222,14 +224,10 @@ function begin(values: ColumnValues): Folds {
   // The rows of rare texts, and how many texts they hold.
   const rare = (n * once) / cells
   const pool = (once * once) / (2 * twice)
-  if ((twice ? pool * (1 - Math.exp(-rare / pool)) : rare) > MOST * n) f.to = 0
-  // The rows of the most frequent text (an empty one too) share its folded string, and the
-  // loop of a run is as it was.
-  if (top !== undefined) {
-    const low = fold(top)
-    for (let r = 0; r < n; r++) if (values[r] === top) f.texts[r] = low
-  }
-  return f
+  return [
+    most * -8 < cells ? undefined : top,
+    (twice ? pool * (1 - Math.exp(-rare / pool)) : rare) > MOST * n,
+  ]
 }
 
 /** Rows that {@link toIds} gives their ids between two looks at the clock. */
@@ -327,7 +325,21 @@ function contains(fv: unknown, values: ColumnValues): Compiled {
   const needle = fold(fv)
   let f = was as Folds
   if (!was) {
-    f = begin(values)
+    const shape = begin(values)
+    if (shape === true) f = { ids: new Uint8Array(values.length), texts: [undefined] }
+    else {
+      f = { texts: new Array<string | undefined>(values.length) }
+      if (shape[1]) f.to = 0
+      // The rows of a frequent text (an empty one too) share its folded string, and the loop
+      // below is as it was. (Here, not in `begin`: this function runs at every keystroke and
+      // its loops are compiled; in a function called once per data they were not, which cost
+      // the first keystroke 0.5 ms.)
+      const top = shape[0]
+      if (top !== undefined) {
+        const low = fold(top)
+        for (let r = 0; r < values.length; r++) if (values[r] === top) f.texts[r] = low
+      }
+    }
     folded.set(values, new WeakRef(f))
   }
   const texts = f.texts
