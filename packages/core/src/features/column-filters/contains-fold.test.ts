@@ -10,7 +10,7 @@ import { columnFilters } from './index'
 // R3 (2.3.0): a column whose texts repeat keeps an id per row (1, 2 or 4 bytes by the number of
 // distinct texts) into its distinct folded strings, instead of a pointer per row; a keystroke
 // matches each distinct string once. A column of mostly distinct texts keeps one string per row
-// as before.
+// as before (R4 P2: from about 45 % of the rows distinct, by an estimate from 1,024 cells).
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -43,16 +43,20 @@ const ids = (t: { getRowModel(): { rows: readonly { original: unknown }[] } }) =
 const table = (data: R[]) =>
   createTable({ data, rowKey: 'id', features: [columnFilters()], onDiagnostic() {} })
 
+/** A diagnostic code, as its docs link lower-cases it. */
+const CODE = /^DK_[A-Z0-9_]+$/
+
 /**
  * Counts String#toLowerCase calls (one per folded text). Not those on a diagnostic's code: a run
  * that takes over 50 ms on a busy machine reports DK_PERF_HINT, and its docs link lower-cases the
- * code (seen once in a full parallel run: one call more over 131k rows).
+ * code (seen once in a full parallel run: one call more over 131k rows). A code only (R4 P5): a
+ * cell text such as "DK_ 1" or "DK_low" is counted.
  */
 function countFolds() {
   const real = String.prototype.toLowerCase
   const count = { calls: 0 }
   vi.spyOn(String.prototype, 'toLowerCase').mockImplementation(function (this: string) {
-    if (!String(this).startsWith('DK_')) count.calls++
+    if (!CODE.test(String(this))) count.calls++
     return real.call(this)
   })
   return count
@@ -102,6 +106,24 @@ const NEEDLES = [
 ]
 
 describe('contains: equal cell texts share one folded string (#135)', () => {
+  it('the fold counter counts a cell that starts with DK_ and skips a diagnostic code (R4 P5)', () => {
+    const count = countFolds()
+    for (const s of ['DK_ 1', 'DK_low', 'dk_PERF', 'DK_', 'DK_PERF_HINT x']) s.toLowerCase()
+    expect(count.calls).toBe(5)
+    for (const s of ['DK_PERF_HINT', 'DK_FILTER_TYPE_MISMATCH', 'DK_E2']) s.toLowerCase()
+    expect(count.calls).toBe(5)
+    vi.restoreAllMocks()
+    // Cells that start with DK_: each row folded once, as any distinct text.
+    const data = Array.from({ length: 3_000 }, (_, i) => ({ id: i, c: `DK_Cell ${i}` }))
+    const want = data.filter((r) => matches(r.c, 'l 1')).map((r) => r.id)
+    const t = table(data)
+    const folds = countFolds()
+    t.setColumnFilter('c', { type: 'contains', value: 'l 1' })
+    const got = ids(t)
+    expect(folds.calls).toBe(3_000 + 1)
+    expect(got).toEqual(want)
+  })
+
   it('a repeating column folds each distinct text once, not each row', () => {
     // Each cell a separate string object (built per row), as parsed JSON gives.
     const data = Array.from({ length: 12_000 }, (_, i) => ({
@@ -249,10 +271,12 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
   })
 
   it('more than 65,535 texts in a repeating column: ids of four bytes, still one fold per text', () => {
-    // Half the rows hold one text (the sample sees repeats), the others 70,000 distinct ones.
-    const data = Array.from({ length: 140_000 }, (_, i) => ({
+    // Two rows in three hold one text (the sample reads a third of the rows as distinct), the
+    // others 70,000 distinct ones. R4 P2: with half the rows distinct, as this test had it, the
+    // column now keeps a string per row (the 50 % case of the P2 tests below).
+    const data = Array.from({ length: 210_000 }, (_, i) => ({
       id: i,
-      c: i % 2 ? `Mail${i}@Example.com` : 'Same Text',
+      c: i % 3 ? 'Same Text' : `Mail${i}@Example.com`,
     }))
     const needles = ['l1', 'l13', 'same', 'E T', '@example', 'zz']
     const want = needles.map((q) => data.filter((r) => matches(r.c, q)).map((r) => r.id))
@@ -272,11 +296,13 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
 
   it('the id widths, each crossed in the middle of a run: 255 / 256 and 65,535 / 65,536 texts', () => {
     for (const d of [65_534, 65_535, 65_536, 65_537]) {
-      // Every other row one text (the sample sees repeats), the rest `d - 1` texts twice over:
-      // the 256th and the 65,536th text arrive in the middle of the first run.
-      const data = Array.from({ length: 4 * (d - 1) }, (_, i) => ({
+      // Three rows in four one text, the rest `d - 1` texts twice over: the 256th and the
+      // 65,536th text arrive in the middle of the first run. R4 P2: it was every other row; a
+      // sample of 1,024 cells rarely reads one of 65,535 texts twice, so that half of the rows
+      // now counts as distinct texts and the column would keep a string per row.
+      const data = Array.from({ length: 8 * (d - 1) }, (_, i) => ({
         id: i,
-        c: i % 2 ? `City ${(i >> 1) % (d - 1)} Xy` : 'Same City Xy',
+        c: i % 4 === 1 ? `City ${(i >> 2) % (d - 1)} Xy` : 'Same City Xy',
       }))
       const needles = ['y 1', 'city 6553', 'xy', 'zz']
       const want = needles.map((q) => data.filter((r) => matches(r.c, q)).map((r) => r.id))
@@ -331,6 +357,277 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
     // The 1,024 sampled cells, no lookup per row (the table's own Map reads are a few).
     expect(get.mock.calls.length - before).toBeLessThan(1_024 + 100)
     expect(got).toEqual(want)
+  })
+})
+
+// R4 P2 (2.3.0): the ids pass looks every cell up in a Map. On a column of mostly distinct texts
+// (1 % of 100k rows holding one text) that doubled the first keystroke, 18.1 ms against 10.1, and
+// eight repeats among the sampled cells were enough to take it. The shape now follows an estimate
+// of how many texts are distinct, made once per data array; in a column that keeps a string per
+// row, the rows of the text the sample read most often share one string.
+describe('contains: the shape follows how many texts are distinct (R4 P2)', () => {
+  type Shape = { ids: unknown; texts: unknown[] }
+  const probe = (f: unknown) => (): Shape[] =>
+    ((f as Releasable)[PROBE] as () => { held: Shape[] })().held.filter(Boolean)
+  type Q = { id: number; n: number; c: unknown }
+  const probed = (data: Q[]) => {
+    const f = columnFilters()
+    const t = createTable({ data, rowKey: 'id', features: [f], onDiagnostic() {} })
+    return { t, held: probe(f) }
+  }
+  /** The rows the sample reads (match.ts `sample`: MINSTD from 1, 1,024 draws). */
+  const sampled = (n: number) => {
+    const rows = new Set<number>()
+    let x = 1
+    for (let i = 0; i < 1024; i++) {
+      x = (x * 48_271) % 2_147_483_647
+      rows.add(x % n)
+    }
+    return rows
+  }
+
+  for (const p of [0, 1, 2, 5, 20, 50]) {
+    it(`${p} % of the rows one text, the others distinct: a string per row, no lookup per row`, () => {
+      // One fold per distinct text all the same: the rows of 'N/A', the text the sample read
+      // most often, share its folded string.
+      const data = Array.from({ length: 20_000 }, (_, i) => ({
+        id: i,
+        n: 0,
+        c: (i * 7919) % 100 < p ? 'N/A' : `Mail${i}@Example.com`,
+      }))
+      const want = (q: string) => data.filter((r) => matches(r.c, q)).map((r) => r.id)
+      const [l1, na] = [want('l1'), want('/a')]
+      const distinct = new Set(data.map((r) => r.c)).size
+      const { t, held } = probed(data)
+      const count = countFolds()
+      const get = vi.spyOn(Map.prototype, 'get')
+      const before = get.mock.calls.length
+      t.setColumnFilter('c', { type: 'contains', value: 'l1' })
+      const got = ids(t)
+      expect(count.calls).toBe(distinct + 1)
+      expect(get.mock.calls.length - before).toBeLessThan(1_024 + 100)
+      expect(held()[0]?.ids).toBeUndefined()
+      expect(held()[0]?.texts).toHaveLength(20_000)
+      count.calls = 0
+      t.setColumnFilter('c', { type: 'contains', value: '/a' })
+      const next = ids(t)
+      expect(count.calls).toBe(1)
+      expect(got).toEqual(l1)
+      expect(next).toEqual(na)
+    })
+  }
+
+  it('three rows in four one text, and texts drawn from a third as many as the rows: ids', () => {
+    const next = rng(11)
+    for (const data of [
+      Array.from({ length: 20_000 }, (_, i) => ({
+        id: i,
+        n: 0,
+        c: (i * 7919) % 100 < 75 ? 'N/A' : `Mail${i}@Example.com`,
+      })),
+      Array.from({ length: 30_000 }, (_, i) => ({
+        id: i,
+        n: 0,
+        c: `Mail${Math.floor(next() * 10_000)}@Example.com`,
+      })),
+    ]) {
+      const distinct = new Set(data.map((r) => r.c)).size
+      const want = data.filter((r) => matches(r.c, 'l1')).map((r) => r.id)
+      const { t, held } = probed(data)
+      const count = countFolds()
+      t.setColumnFilter('c', { type: 'contains', value: 'l1' })
+      const got = ids(t)
+      expect(count.calls).toBe(distinct + 1)
+      expect(held()[0]?.ids).toBeDefined()
+      expect(got).toEqual(want)
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('randomised: the rows of the most frequent text share its fold, matched as specified', () => {
+    const next = rng(881)
+    const pick = <X>(xs: readonly X[]) => xs[Math.floor(next() * xs.length)] as X
+    let checks = 0
+    let perRow = 0
+    for (let run = 0; run < 12; run++) {
+      // A placeholder in 2-50 % of the rows (any text of the pool: case, accents, NFD, Thai),
+      // sometimes in another case or inside an array cell; the other cells distinct.
+      const top = pick(POOL)
+      const share = 0.02 + next() * 0.48
+      const cell = (i: number): unknown => {
+        const x = next()
+        if (x < share) return top
+        if (x < share + 0.02) return top.toUpperCase()
+        if (x < share + 0.04) return [top, `${pick(POOL)} ${i}`]
+        if (x < share + 0.05) return null
+        return `${pick(POOL)} ${i}`
+      }
+      let data: Q[] = Array.from({ length: 1_500 + Math.floor(next() * 2_000) }, (_, i) => ({
+        id: i,
+        n: 0,
+        c: cell(i),
+      }))
+      const { t, held } = probed(data)
+      for (let step = 0; step < 10; step++) {
+        const op = next()
+        let q: string | undefined = pick(NEEDLES)
+        if (op < 0.7) t.setColumnFilter('c', { type: 'contains', value: q })
+        else if (op < 0.8) {
+          q = undefined
+          t.setColumnFilter('c', undefined as never)
+        } else {
+          // A row mutated in place, in a new array.
+          const at = Math.floor(next() * data.length)
+          ;(data[at] as Q).c = cell(at)
+          data = data.slice()
+          t.setOptions({ data })
+          t.setColumnFilter('c', { type: 'contains', value: q })
+        }
+        const needle = q
+        const rows = data
+        expect(ids(t)).toEqual(
+          rows.filter((r) => needle === undefined || matches(r.c, needle)).map((r) => r.id),
+        )
+        checks++
+        const f = held()[0]
+        if (f && f.ids === undefined) perRow++
+      }
+    }
+    expect(checks).toBe(120)
+    // With a string per row in most of them (the shape that shares the placeholder's fold).
+    expect(perRow).toBeGreaterThan(40)
+  })
+
+  /**
+   * A column the sample reads as one text (every sampled row holds it) that is distinct
+   * everywhere else: it takes ids all the same, more of them than a repeating column has. Some
+   * cells are not strings.
+   */
+  const misread = (n: number): Q[] => {
+    const rows = sampled(n)
+    return Array.from({ length: n }, (_, i) => ({
+      id: i,
+      n: i % 10,
+      c: rows.has(i)
+        ? 'Same Text'
+        : i % 97 === 0
+          ? null
+          : i % 89 === 0
+            ? 5
+            : i % 83 === 0
+              ? [`Mail${i}`, 'Same Text']
+              : `Mail${i}@Example.com`,
+    }))
+  }
+
+  it('a column the sample misreads as one text: ids for nearly every row, the same rows', () => {
+    const data = misread(30_000)
+    const needles = ['l1', 'l12', 'same', 'E T', '@example', 'zz', 'l29']
+    const want = new Map(
+      needles.map((q) => [q, data.filter((r) => matches(r.c, q)).map((r) => r.id)]),
+    )
+    const arrays = data.filter((r) => Array.isArray(r.c)).length
+    const distinct = new Set(data.map((r) => r.c).filter((c) => typeof c === 'string')).size
+    expect(distinct).toBeGreaterThan(0.9 * 30_000)
+    const { t, held } = probed(data)
+    const count = countFolds()
+    t.setColumnFilter('c', { type: 'contains', value: 'l1' })
+    const got = ids(t)
+    // One fold per distinct text, and the elements of the array cells (until one matches).
+    expect(count.calls).toBeGreaterThan(distinct)
+    expect(count.calls).toBeLessThanOrEqual(distinct + 2 * arrays + 1)
+    expect(held()[0]?.ids).toBeInstanceOf(Uint16Array)
+    expect(got).toEqual(want.get('l1'))
+    for (const q of needles) {
+      count.calls = 0
+      t.setColumnFilter('c', { type: 'contains', value: q })
+      const rows = ids(t)
+      expect(count.calls).toBeLessThanOrEqual(1 + 2 * arrays)
+      expect(rows).toEqual(want.get(q))
+    }
+    // Cleared and typed back, emptied and typed back: the same rows.
+    t.setColumnFilter('c', undefined as never)
+    expect(ids(t)).toHaveLength(30_000)
+    t.setColumnFilter('c', { type: 'contains', value: 'same' })
+    expect(ids(t)).toEqual(want.get('same'))
+    t.setColumnFilter('c', { type: 'contains', value: '' })
+    expect(ids(t)).toHaveLength(30_000)
+    t.setColumnFilter('c', { type: 'contains', value: 'l29' })
+    expect(ids(t)).toEqual(want.get('l29'))
+  })
+
+  it('randomised: data versions on both sides of the estimate, behind a filter that moves', () => {
+    const next = rng(4107)
+    const pick = <X>(xs: readonly X[]) => xs[Math.floor(next() * xs.length)] as X
+    const needles = ['l1', 'L12', 'same', 'E T', '@example', 'zz', 'ıl', 'MAIL9', '']
+    /** `share` of the rows one text, the others distinct or (`pairs`) each text in two rows. */
+    const version = (n: number, share: number, pairs: boolean): Q[] =>
+      Array.from({ length: n }, (_, i) => ({
+        id: i,
+        n: i % 10,
+        c:
+          next() < share
+            ? 'Same Text'
+            : i % 97 === 0
+              ? null
+              : i % 83 === 0
+                ? [`Mail${i}`, 'Same Text']
+                : `Mail${pairs ? i >> 1 : i}@Example.com`,
+      }))
+    let checks = 0
+    const shapes = { ids: 0, perRow: 0 }
+    for (let run = 0; run < 8; run++) {
+      const n = 2_000 + Math.floor(next() * 6_000)
+      // From 30 % to all of the rows distinct: on both sides of the 45 % where the shape changes.
+      let data = run < 2 ? misread(n) : version(n, next() * 0.7, next() < 0.5)
+      const { t, held } = probed(data)
+      let max = 9
+      let q: string | undefined
+      for (let step = 0; step < 14; step++) {
+        const op = next()
+        if (op < 0.4) {
+          q = pick(needles)
+          t.setColumnFilter('c', { type: 'contains', value: q })
+        } else if (op < 0.6) {
+          max = Math.floor(next() * 10)
+          t.setColumnFilter('n', { type: 'range', value: { max } })
+        } else if (op < 0.7) {
+          q = undefined
+          t.setColumnFilter('c', undefined as never)
+        } else if (op < 0.8) {
+          max = 9
+          t.setColumnFilter('n', undefined as never)
+        } else if (op < 0.9) {
+          // An edited row in a new array: the new array is sampled and folded for itself.
+          data = data.slice()
+          const at = Math.floor(next() * n)
+          data[at] = { ...(data[at] as Q), c: `Edited ${step} Mail` }
+          t.setOptions({ data })
+        } else {
+          // Another data version, with another share of repeated rows: perhaps the other shape.
+          data = version(n, next() * 0.7, next() < 0.5)
+          t.setOptions({ data })
+        }
+        const rows = data
+        const cut = max
+        const needle = q
+        expect(ids(t)).toEqual(
+          rows
+            .filter(
+              (r) => r.n <= cut && (needle === undefined || needle === '' || matches(r.c, needle)),
+            )
+            .map((r) => r.id),
+        )
+        checks++
+        for (const h of held()) {
+          if (h.texts) shapes[h.ids ? 'ids' : 'perRow']++
+        }
+      }
+    }
+    expect(checks).toBe(112)
+    // Both shapes were met (not a test of one alone); the runs are seeded: 50 and 23 checks.
+    expect(shapes.ids).toBeGreaterThan(20)
+    expect(shapes.perRow).toBeGreaterThan(20)
   })
 })
 

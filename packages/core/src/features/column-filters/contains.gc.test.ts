@@ -89,15 +89,19 @@ async function kept(
   return { mb, hits, t }
 }
 
+/** A diagnostic code, as its docs link lower-cases it. */
+const CODE = /^DK_[A-Z0-9_]+$/
+
 /**
  * Counts String#toLowerCase calls (one per folded text) while `run` runs; not those on a
- * diagnostic's code (a slow run reports DK_PERF_HINT, whose docs link lower-cases the code).
+ * diagnostic's code (a slow run reports DK_PERF_HINT, whose docs link lower-cases the code). A
+ * code only (R4 P5): a cell text that starts with "DK_" is counted.
  */
 function folds(run: () => void): number {
   const real = String.prototype.toLowerCase
   let calls = 0
   String.prototype.toLowerCase = function (this: string) {
-    if (!String(this).startsWith('DK_')) calls++
+    if (!CODE.test(String(this))) calls++
     return real.call(this)
   }
   try {
@@ -112,7 +116,7 @@ describe('contains memory at 100k rows (R2 N4, N5)', () => {
   it('the folded strings are shared past 1,024 distinct texts (no cliff)', async () => {
     const mb: Record<number, number> = {}
     // (1,024 first: the first reading of a file carries 0.38 MB that a later one does not.)
-    for (const d of [1_024, 6, 1_025, 5_000, 50_000, N]) {
+    for (const d of [1_024, 6, 1_025, 5_000, 25_000, 50_000, N]) {
       const data = rows(d)
       const r = await kept(data, rows(d), (t) =>
         t.setColumnFilter('c', { type: 'contains', value: 'y 1' }),
@@ -126,9 +130,14 @@ describe('contains memory at 100k rows (R2 N4, N5)', () => {
     expect(mb[1_025] as number).toBeLessThan((mb[1_024] as number) + 0.1)
     expect(mb[5_000] as number).toBeLessThan((mb[1_024] as number) + 0.5)
     // R3: an id per row, not a pointer per row: one byte up to 255 texts, two beyond, and ids up
-    // to 65,535 texts (a column of 50,000 kept a string per row, as the distinct one does).
+    // to 65,535 texts (a column of 25,000 kept a string per row, as the distinct one does).
     expect(mb[6] as number).toBeLessThan((mb[1_025] as number) - 0.05)
-    expect(mb[50_000] as number).toBeLessThan((mb[N] as number) - 1.5)
+    expect(mb[25_000] as number).toBeLessThan((mb[N] as number) - 1.5)
+    // R4 P2: 50,000 texts, each in two rows, had ids here (this line read "less than the
+    // distinct column - 1.5"). Half of the rows distinct is now a column of mostly distinct
+    // texts: with ids its first keystroke took 15.4 ms against 9.9 with a string per row, as
+    // before 2.3.0 (owner rule: speed is not traded for memory), so it keeps one per row again.
+    expect(mb[50_000] as number).toBeGreaterThan((mb[25_000] as number) + 1.5)
   })
 
   it('a cleared contains filter keeps no more than a cleared equals filter', async () => {

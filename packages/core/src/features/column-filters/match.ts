@@ -77,15 +77,19 @@ export const fold = (s: string) => {
 
 /**
  * The folded cells of one column (`contains`), in one of two shapes:
- * - `ids` set, a column whose texts repeat ({@link repeats}): `ids[r]` is the id of row `r`'s text
+ * - `ids` set, a column whose texts repeat ({@link sample}): `ids[r]` is the id of row `r`'s text
  *   (0: not folded yet; 1, 2 or 4 bytes per row by their number) and `texts[id]` its folded
  *   string, one per distinct text. A keystroke matches each distinct text once and reads its
  *   id per row (0.4-0.6 ms at 100k rows of six cities; a string per row took 1.0-1.8 ms and
  *   0.8 MB of pointers);
  * - `ids` undefined, a column of mostly distinct texts: `texts[r]` is row `r`'s folded string.
+ *   The rows of the text the sample read most often (a placeholder such as "N/A" in a column
+ *   of e-mail addresses) share one string, set when the column is first filtered: at 100k rows,
+ *   half of them "N/A", 4.26 MB instead of 5.41, with no lookup (the first keystroke 5.6 ms;
+ *   8.1 in 2.2.0).
  */
 interface Folds {
-  ids: Uint8Array | Uint16Array | Uint32Array | undefined
+  ids?: Uint8Array | Uint16Array | Uint32Array
   readonly texts: (string | undefined)[]
 }
 
@@ -135,33 +139,70 @@ function equals(fv: unknown): Compiled {
   }
 }
 
-/** Cells {@link repeats} reads. */
+/** Cells {@link sample} reads. */
 const SAMPLE = 1024
 
 /**
- * Whether the texts of `values` repeat enough to give them ids ({@link Folds}): 8 or more repeats
- * (a text read again at another row) among {@link SAMPLE} cells at pseudo-random rows (MINSTD, a
- * fixed seed: evenly or golden-ratio spaced rows step in phase with a periodic column and see no
- * repeat). Never for a column of distinct texts. Measured on columns of 50k to 1M rows drawn at
- * random from d texts: 95 % of them or more up to d = 40,000, half at 65,000, one in six at
- * 100,000. Read from the whole column, so the order of the rows does not matter; a column of
- * distinct texts pays these reads, not a lookup per row.
+ * Ids are for a column expected to hold at most this share of its rows as distinct texts
+ * ({@link sample}). Measured on columns drawn at random from d texts, 60 columns each: at 100k
+ * rows all of them get ids up to d = 20,000, 98 % at 30,000, 87 % at 40,000, 57 % at 50,000
+ * (43 % of the rows distinct), 22 % at 65,000 (51 %) and none at 100,000 (63 %); at 1M rows all
+ * of them up to 65,000 and 97 % at 100,000 (10 %).
  */
-function repeats(values: ColumnValues): boolean {
-  const at = new Map<unknown, number>()
+const FEW = 0.45
+
+/**
+ * Reads {@link SAMPLE} cells of `values` at pseudo-random rows (MINSTD, a fixed seed: evenly or
+ * golden-ratio spaced rows step in phase with a periodic column and see no repeat; a text read
+ * again at the row it was first read at is no repeat). Returns `true` when the texts repeat
+ * enough to give them ids ({@link Folds}), else the text read most often if one was read twice.
+ *
+ * The ids pass looks every cell up in a Map and adds each distinct text to it. On a column of
+ * mostly distinct texts that doubled the first keystroke (R4 P2: 100k rows, 1 % of them one
+ * text, 18.1 ms against 10.1 with a string per row; half of them one text, 10.2 against 8.2).
+ * So the distinct texts of the whole column are estimated first. The cells whose text the
+ * sample read once stand for the rows of rare texts; the texts it read exactly twice tell how
+ * many rare texts there are, as in Chao's estimator: about `once² / (2 * twice)`, each rare row
+ * holding one of them at random. No text read twice means that the rare ones are all
+ * different: 1 % or 50 % of the rows holding one text is read as 99 % or 50 % distinct. Ids
+ * when the estimate is at most {@link FEW} of the rows.
+ */
+function sample(values: ColumnValues): string | true | undefined {
+  const n = values.length
+  /** Per text: the row it was read at (once), or minus the number of rows (-2, -3, ...). */
+  const at = new Map<string, number>()
   let x = 1
-  let k = 0
+  let cells = 0
+  let top: string | undefined
+  let most = 0
   for (let i = 0; i < SAMPLE; i++) {
     x = (x * 48_271) % 2_147_483_647
-    const r = x % values.length
+    const r = x % n
     const v = values[r]
     if (typeof v === 'string') {
       const p = at.get(v)
-      if (p === undefined) at.set(v, r)
-      else if (p !== r) k++
+      if (p !== r) {
+        cells++
+        const c = p === undefined ? r : p < 0 ? p - 1 : -2
+        at.set(v, c)
+        if (c < most) {
+          most = c
+          top = v
+        }
+      }
     }
   }
-  return k >= 8
+  let once = 0
+  let twice = 0
+  for (const c of at.values()) {
+    if (c >= 0) once++
+    else if (c > -3) twice++
+  }
+  // The rows of rare texts, and how many texts they hold.
+  const rare = (n * once) / cells
+  const pool = (once * once) / (2 * twice)
+  // (No rare text, or no string at all: NaN, which is not above the limit, and ids.)
+  return (twice ? pool * (1 - Math.exp(-rare / pool)) : rare) > FEW * n ? top : true
 }
 
 function contains(fv: unknown, values: ColumnValues): Compiled {
@@ -169,12 +210,20 @@ function contains(fv: unknown, values: ColumnValues): Compiled {
   if (empty(fv)) return was?.ids ? { kind: 'off', keep: was } : OFF
   if (typeof fv !== 'string') return bad('contains', 'string', fv)
   const needle = fold(fv)
-  const f: Folds =
-    was ??
-    (repeats(values)
-      ? { ids: new Uint8Array(values.length), texts: [undefined] }
-      : { ids: undefined, texts: new Array<string | undefined>(values.length) })
-  if (!was) folded.set(values, new WeakRef(f))
+  let f = was as Folds
+  if (!was) {
+    const top = sample(values)
+    f =
+      top === true
+        ? { ids: new Uint8Array(values.length), texts: [undefined] }
+        : { texts: new Array<string | undefined>(values.length) }
+    // The rows of the most frequent text share its folded string (the loop below is as it was).
+    if (top && top !== true) {
+      const low = fold(top)
+      for (let r = 0; r < values.length; r++) if (values[r] === top) f.texts[r] = low
+    }
+    folded.set(values, new WeakRef(f))
+  }
   const texts = f.texts
   return {
     kind: 'test',
