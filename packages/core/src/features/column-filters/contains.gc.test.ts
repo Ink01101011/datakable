@@ -261,6 +261,63 @@ describe('contains memory at 100k rows (R2 N4, N5)', () => {
     }
   })
 
+  it('cleared before its ids are made, or its table destroyed: nothing keeps the strings, at once (R5)', async () => {
+    // 5,000 texts: a string per row first, the ids 32 ms later at the earliest. The readings
+    // are taken one timer turn after the filter is cleared or the table destroyed, while the
+    // timer of the background work is still to fire.
+    const equalsCleared = (t: ReturnType<typeof table>) => {
+      t.setColumnFilter('c', { type: 'equals', value: 'City 1 XyXyXyXyXy' })
+      t.getRowModel()
+      t.setColumnFilter('c', undefined as never)
+    }
+    const once = async (act: (t: ReturnType<typeof table>) => void) => {
+      const data = rows(5_000)
+      await nextTask()
+      const before = used()
+      const t = table(data)
+      t.getRowModel()
+      act(t)
+      t.getRowModel()
+      await nextTask()
+      const mb = (used() - before) / MB
+      expect(t.getData()).toBe(data)
+      return mb
+    }
+    const on = (t: ReturnType<typeof table>) => {
+      t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+      t.getRowModel()
+    }
+    await once(equalsCleared)
+    const base = await once(equalsCleared)
+    const kept = await once(on)
+    const cleared = await once((t) => {
+      on(t)
+      t.setColumnFilter('c', undefined as never)
+    })
+    const replaced = await once((t) => {
+      on(t)
+      t.setColumnFilter('c', { type: 'equals', value: 'City 1 XyXyXyXyXy' })
+    })
+    const emptied = await once((t) => {
+      on(t)
+      t.setColumnFilter('c', { type: 'contains', value: '' })
+    })
+    const destroyed = await once((t) => {
+      on(t)
+      t.destroy()
+    })
+    console.info(
+      `[R5] 5,000 texts, before the ids are made: kept ${kept.toFixed(2)} MB, cleared equals ` +
+        `${base.toFixed(2)} MB, cleared ${cleared.toFixed(2)} MB, replaced ${replaced.toFixed(2)} MB, ` +
+        `emptied ${emptied.toFixed(2)} MB, destroyed ${destroyed.toFixed(2)} MB`,
+    )
+    // The control: with the filter on, the strings per row are there (the ids are not made yet).
+    expect(kept).toBeGreaterThan(base + 3)
+    for (const mb of [cleared, replaced, emptied]) expect(mb).toBeLessThan(base + 0.1)
+    // A destroyed table keeps no column values either.
+    expect(destroyed).toBeLessThan(base + 0.1)
+  })
+
   it('an empty value lets go of strings kept per row (a column of distinct texts)', async () => {
     const data = rows(N)
     const equalsCleared = (t: ReturnType<typeof table>) => {

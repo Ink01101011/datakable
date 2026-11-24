@@ -441,6 +441,37 @@ describe('slicer.idle: background work between runs (R5)', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('idle(key) without a job stops the work for that key; asked again, it starts again', async () => {
+    const { slicer, steps, job } = idler()
+    const key = {}
+    const other = {}
+    const others = vi.fn()
+    slicer.idle(key, job(50), 'f')
+    slicer.idle(
+      other,
+      function* () {
+        for (let i = 0; i < 3; i++) {
+          others()
+          yield
+        }
+      },
+      'f',
+    )
+    await turn(IDLE_MS)
+    expect(steps).toHaveBeenCalledTimes(1)
+    slicer.idle(key, undefined, 'f')
+    await turn(1_000)
+    expect(steps).toHaveBeenCalledTimes(1)
+    expect(others).toHaveBeenCalledTimes(3)
+    // Nothing to stop: no effect.
+    slicer.idle(key, undefined, 'f')
+    slicer.idle({}, undefined, 'f')
+    slicer.idle(key, job(2), 'f')
+    await turn(1_000)
+    expect(steps).toHaveBeenCalledTimes(3)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('cancelled before its first slice: none runs', async () => {
     const { slicer, steps, job } = idler()
     slicer.idle({}, job(3), 'f')

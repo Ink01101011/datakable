@@ -45,10 +45,11 @@ export interface Slicer {
    * Background work between pipeline runs (R5, 2.3.0): `job` starts after {@link IDLE_MS}, a
    * slice per timer turn, unless one for `key` is running. No slice runs in the call, no row
    * model waits for it and nothing is recomputed when it ends: the job changes what a later run
-   * costs, never its result. It stops when it returns or at {@link cancel}, not at {@link end}
-   * (a memoised step asks for nothing).
+   * costs, never its result. It stops when it returns, at {@link cancel}, or when it is called
+   * again for `key` without a job (from there nothing keeps the job or `key`, though its timer
+   * is still to fire); not at {@link end} (a memoised step asks for nothing).
    */
-  idle(key: object, job: SliceJob<unknown>, feature: string): void
+  idle(key: object, job: SliceJob<unknown> | undefined, feature: string): void
   /** Starts a pipeline run: jobs that no step asks for until {@link end} are cancelled. */
   begin(): void
   end(): void
@@ -78,7 +79,8 @@ export function sliced<R>(
 }
 
 interface Task {
-  readonly key: object
+  /** (Not kept for background work: its task waits on a timer, and would keep `key` with it.) */
+  readonly key: object | undefined
   /**
    * The job's iterator while it runs; dropped when it ends (#135). A finished generator keeps its
    * parameters (V8): `buildIndex`'s run context, and through it every step output of that run.
@@ -174,7 +176,7 @@ export function createSlicer(host: SlicerHost): Slicer {
   /** Starts the job for `key`; its task is driven once it is in `running`. */
   function launch(key: object, job: SliceJob<unknown>, feature: string, idle?: boolean): Task {
     const task: Task = {
-      key,
+      key: idle ? undefined : key,
       it: job(),
       trigger: host.trigger(),
       feature,
@@ -209,10 +211,17 @@ export function createSlicer(host: SlicerHost): Slicer {
       return result(task) as R | undefined
     },
     idle(key, job, feature) {
-      if (tasks.get(key)?.state === 'running') return
-      const task = launch(key, job, feature, true)
-      running.add(task)
-      void drive(task).catch(() => {})
+      const known = tasks.get(key)
+      if (known?.state === 'running') {
+        if (job) return
+        known.state = 'cancelled'
+        known.it = undefined
+        running.delete(known)
+      } else if (job) {
+        const task = launch(key, job, feature, true)
+        running.add(task)
+        void drive(task).catch(() => {})
+      }
     },
     begin() {
       asked = new Set()
@@ -228,14 +237,14 @@ export function createSlicer(host: SlicerHost): Slicer {
         task.state = 'cancelled'
         task.it = undefined
         running.delete(task)
-        tasks.delete(task.key)
+        tasks.delete(task.key as object)
       }
     },
     cancel() {
       for (const task of running) {
         task.state = 'cancelled'
         task.it = undefined
-        tasks.delete(task.key)
+        tasks.delete(task.key as object)
       }
       running.clear()
     },

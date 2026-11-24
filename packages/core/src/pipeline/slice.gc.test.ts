@@ -132,3 +132,42 @@ describe('slicer: a job that ended releases its frame (#135)', () => {
     expect(t.getData()).toBe(data)
   })
 })
+
+// R5 (2.3.0): background work (`Slicer.idle`) waits on a timer for its first slice. Stopped
+// before that (the feature dropped what the job was for, or the table was destroyed), nothing
+// keeps the job or the object it is keyed by: both are collected while the timer is still to
+// fire. (The job's task waits in an async frame; it held its key, which for a `contains` filter
+// is the column's folded cells: 5 MB at 100k rows, in a reading taken right after `destroy()`.)
+describe('slicer: background work that is stopped keeps nothing (R5)', () => {
+  for (const how of ['cancel()', 'idle(key) without a job'] as const) {
+    it(`${how}: the key and the job's frame are collected before the timer fires`, async () => {
+      const slicer = createSlicer({
+        emit: () => {},
+        enabled: () => true,
+        trigger: () => ({ kind: 'data' }) as never,
+        done: () => {},
+      })
+      let key: object | undefined = { cells: new Array(1000).fill('x') }
+      const keyRef = new WeakRef(key)
+      let held: WeakRef<object> | undefined
+      slicer.idle(
+        key,
+        () => {
+          const big = { payload: new Uint32Array(1000) }
+          held = new WeakRef(big)
+          return holding(big)
+        },
+        'test',
+      )
+      if (how === 'cancel()') slicer.cancel()
+      else slicer.idle(key, undefined, 'test')
+      key = undefined
+      // A later task (a WeakRef keeps its target to the end of the task that made it), well
+      // before the 32 ms of the job's timer.
+      await new Promise((r) => setTimeout(r, 0))
+      used()
+      expect(keyRef.deref()).toBeUndefined()
+      expect(held?.deref()).toBeUndefined()
+    })
+  }
+})

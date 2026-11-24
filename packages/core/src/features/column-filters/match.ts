@@ -30,11 +30,8 @@ export type Compiled =
       readonly expected: string
       /** `contains`, also when off: what the feature holds until its next run (folded cells). */
       readonly keep?: unknown
-      /**
-       * `contains`: background work for the table to start after the run ({@link toIds}), while
-       * `live()` says that a filter still holds `keep`.
-       */
-      readonly later?: ((live: () => boolean) => Iterator<unknown, unknown, undefined>) | undefined
+      /** `contains`: background work for the table to start after the run ({@link toIds}). */
+      readonly later?: (() => Iterator<unknown, unknown, undefined>) | undefined
       /**
        * `contains`: filters `rows[0..n)` into `out` itself and returns the count. A cell that is
        * not a string goes to `other` (true: it matches).
@@ -288,13 +285,13 @@ const byIds =
  * keystroke, it took 1.8 ms instead of 0.8). It takes the strings already folded and folds a
  * text only if no run has met it. A keystroke that arrives first is answered from the strings,
  * which stay complete until the ids replace them. Past {@link MOST} distinct texts the column
- * keeps its strings. `live`: whether a filter still uses `f` (asked per step).
+ * keeps its strings. The feature stops the job when no filter uses `f` any more; started again,
+ * it goes on from where it was.
  */
 export function* toIds(
   f: Folds,
   values: ColumnValues,
   needle: string,
-  live: () => boolean,
 ): Generator<undefined, void, undefined> {
   const n = values.length
   // (Never `0` here: no job is made for a column that keeps its strings.)
@@ -302,7 +299,7 @@ export function* toIds(
   const to = f.to
   const run = byIds(to, values, needle, to.seen, f.texts)
   const rows = new Uint32Array(STEP)
-  while (f.to === to && live()) {
+  while (f.to === to) {
     let m = 0
     while (m < STEP && to.r < n) rows[m++] = to.r++
     // (Kept in place: nothing reads what matched. A cell that is not a string keeps no id.)
@@ -347,7 +344,7 @@ function contains(fv: unknown, values: ColumnValues): Compiled {
     kind: 'test',
     expected: 'string',
     keep: f,
-    later: f.ids || f.to === 0 ? undefined : (live) => toIds(f, values, needle, live),
+    later: f.ids || f.to === 0 ? undefined : () => toIds(f, values, needle),
     // A whole cell that is not a string, or an element of an array cell.
     test: (e) => (typeof e !== 'string' ? BAD : fold(e).includes(needle) ? MATCH : NO),
     // Two loops, each small: V8 compiles a small hot loop within a keystroke or two (the two
