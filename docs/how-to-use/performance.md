@@ -143,7 +143,8 @@ What changed in 2.3.0:
   cleared or replaced, when the data changes and at `destroy()`. A keystroke that arrives first
   is answered from the strings. Until the ids replace them, both are kept: over 100k rows of 40,000 texts the filter
   holds 6.61 MB at that moment and 1.64 MB afterwards, where the strings alone were 5.73 MB
-  (0.77 MB afterwards for 20,000 texts). A table that defers its async work on the server
+  (0.77 MB afterwards for 20,000 texts). That moment grows with the rows: at 500,000 rows of
+  25,000 to 200,000 texts a filter held about 24–35 MB more then than afterwards. A table that defers its async work on the server
   (`createDeferred`, which `useDataTable` uses) starts no such work there: a server render
   leaves no timer behind. In Node the timers keep no process alive.
 - The timings of the two entries above and the next are medians of 9 fresh processes each, the

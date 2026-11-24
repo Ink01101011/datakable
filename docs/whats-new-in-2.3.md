@@ -45,9 +45,11 @@ upgrade all of the ones you have installed.
   of 5.40 MB. A column of few distinct texts gets its ids within the first keystroke. Any other
   column answers its first keystroke from a folded string per row and gets its ids afterwards, in
   background work of the table between keystrokes (see
-  [What you may notice](#what-you-may-notice)). A column where more than three quarters of the
-  rows hold a text of their own (e-mail addresses, names) keeps a folded string per row, as in
-  2.2.0.
+  [What you may notice](#what-you-may-notice)). A column where more than about three quarters of
+  the rows hold a text of their own (e-mail addresses, names) keeps a folded string per row, as in
+  2.2.0. The table estimates this from 1,024 sampled cells, so some columns from about half of
+  the rows distinct keep their strings too: 5 % of random columns at 51 % distinct, 42 % at 70 %
+  ([Performance](how-to-use/performance.md#budgets)).
 - **A `contains` filter that is cleared**, or replaced by another kind of filter, now lets go of
   its folded cells: the next full garbage collection frees them. In 2.2.0 they stayed as long as
   the data.
@@ -102,7 +104,9 @@ move the work to the server ([Server mode](how-to-use/server-mode.md)).
   changes no result: a keystroke that arrives first is answered from the folded strings. It stops
   when the filter is cleared or replaced, when the data changes and at `destroy()`. Until the ids
   replace the strings, both are kept for a moment: one filter over 100k rows of 40,000 texts holds
-  6.61 MB then, and 1.64 MB once the ids are made (the strings alone: 5.73 MB). The work also runs
+  6.61 MB then, and 1.64 MB once the ids are made (the strings alone: 5.73 MB). That moment grows
+  with the rows: at 500,000 rows of 25,000 to 200,000 texts a filter held about 24–35 MB more then
+  than afterwards. The work also runs
   in Node, on timers that keep no process alive; a table that `useDataTable` or `<DataTable />`
   renders on the server starts none, so a server render leaves no timer behind. A test that
   asserts there is no pending timer after a `contains` keystroke will see one.

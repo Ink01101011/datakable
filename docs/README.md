@@ -23,8 +23,9 @@ Each point is checked by a test, a budget or a script in the repository.
 - **No task over 50 ms.** Building the search index and sorting strings at 100k rows run in
   slices; the release gate fails a longest task over 50 ms, and a type, sort or page response at
   10k rows of 100 ms or more, under a 4x CPU throttle
-  ([`budgets/interaction.budget.test.ts`](../budgets/interaction.budget.test.ts)). In the 2.3.0
-  run the longest task read 31.5 ms (median of 5 processes, sorting 100k strings).
+  ([`budgets/interaction.budget.test.ts`](../budgets/interaction.budget.test.ts)). In five
+  runs of the 2.3.0 release gate the longest task read at most 32.9 ms (median of 5 processes, the
+  first query over 100k cells of 300 words).
 - **A bundle size that cannot creep.** Each entry point has a gzip size limit that CI enforces
   ([`scripts/size-limits.mjs`](../scripts/size-limits.mjs)): in 2.3.0, 14.81 KB for `createTable`
   from `@datakable/core` and 36.02 KB for `<DataTable />` with every feature, without React and
