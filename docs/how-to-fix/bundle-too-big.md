@@ -17,10 +17,13 @@ install and development code that a production build should remove.
   esbuild's `--metafile`) to see the share of `@datakable/*`, `ex-search`, `exsorted` and
   `kk-debounce`.
 
-For reference, CI holds DataKable's own code (minified + gzip, production, without its
-dependencies and React) to these budgets:
+For reference, CI fails when an entry of DataKable's own code (minified + gzip, production,
+without its dependencies and React) grows past its size limit in
+[`scripts/size-limits.mjs`](../../scripts/size-limits.mjs). The design spec's targets for the
+same entries are below; `pnpm size` prints each entry's size against both, and the entries with
+features are above their spec target (raising a limit needs a stated reason):
 
-| Import | Budget |
+| Import | Spec target |
 |---|---|
 | `@datakable/core`: `createTable` | ≤ 15 KB |
 | `@datakable/core`: `createTable` + `columnFilters` + `sorting` + `pagination` | ≤ 24 KB |

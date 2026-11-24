@@ -101,8 +101,8 @@ table.clearSearch() // empties input and query: every row again
 - **Repeated values are scored once.** Rows are matched in blocks; in a block of 1,024 rows or
   more (up to 8 searched columns of short text: more columns or long text make blocks shorter), a
   searched column whose values repeat (at most one distinct value per 16 rows: a status, a city, a
-  category) is scored once per distinct value and keystroke instead of once per row (ex-search's
-  dictionaries). Such a column keeps one byte per row (two above 256 distinct values) and its
+  category) is scored once per distinct value and keystroke instead of once per row (the
+  dictionaries of ex-search 2.2.0, which DataKable uses from 2.3.0). Such a column keeps one byte per row (two above 256 distinct values) and its
   distinct values instead of its words. A row changed in place is still compared with its current
   value in that column. The first query finds these columns, reading each row once more.
 - **The kept words share a memory allowance.** The search state of a data array stays within 2
@@ -111,7 +111,7 @@ table.clearSearch() // empties input and query: every row again
   50k, none from about 150k rows). The rows whose words do not fit have them found again on every
   one-word keystroke, as in 2.1, with the same results. This keeps the §9.3 scenarios within 5 MB
   at 100k rows: for example filter + sort + one-word queries over 4 columns of two- or three-word
-  text take 3.72 MB, over one 30-word column 3.76 MB. A query with spaces keeps nothing beyond the
+  text take 3.72 MB, over one 30-word column 3.71 MB. A query with spaces keeps nothing beyond the
   scores. The gain per steady one-word keystroke depends on the text; at 100k rows against 2.1 in
   our benchmark: about 46 % for one column of short values, 36 % for 4 columns of two- or
   three-word text from a 400-word vocabulary and 50 % for 4 such columns from 9 words (values that
@@ -366,8 +366,9 @@ await table.setSearch('somchia') // a typo: found up to 50,000 rows, not above
 - **Choosing a value.** At 100k rows (one searched column of `name N` values plus two numbers;
   Node on an Apple M-series laptop, no CPU throttle, production build, median of 5 processes),
   one-word keystrokes took about 30 ms with typo matching and 19 ms with `fuzzyMaxRows: 50_000`.
-  The table's memory for filter + sort + a one-word query at 100k rows is 3.97 MB with typo
-  matching and 2.62 MB above the limit (no word index). Pick the row count above which a keystroke feels slow on the devices your users have (a
+  The table's memory for filter + sort + a one-word query at 100k rows is 3.79 MB with typo
+  matching and 2.58 MB above the limit (no word index; the memory budget's readings, see
+  [Performance](performance.md#budgets)). Pick the row count above which a keystroke feels slow on the devices your users have (a
   phone is several times slower than this laptop), and keep typo matching where your users rely
   on it (names, addresses). Omitted, typo matching stays on at every size, as before.
 
