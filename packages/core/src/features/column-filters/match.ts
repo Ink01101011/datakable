@@ -298,12 +298,14 @@ function contains(fv: unknown, values: ColumnValues): Compiled {
       top === true
         ? { ids: new Uint8Array(values.length), texts: [undefined] }
         : { texts: new Array<string | undefined>(values.length) }
-    // The rows of the most frequent text share its folded string (the loop below is as it was).
-    // No text read twice: a column of distinct texts, which keeps its strings.
-    if (top && top !== true) {
+    // No text read twice: a column of distinct texts, which keeps its strings. Else the rows of
+    // the most frequent text (an empty one too) share its folded string, and the loop below is
+    // as it was.
+    if (top === undefined) f.to = 0
+    else if (top !== true) {
       const low = fold(top)
       for (let r = 0; r < values.length; r++) if (values[r] === top) f.texts[r] = low
-    } else if (!top) f.to = 0
+    }
     folded.set(values, new WeakRef(f))
   }
   const texts = f.texts

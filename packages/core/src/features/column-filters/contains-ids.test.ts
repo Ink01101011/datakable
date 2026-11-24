@@ -483,6 +483,27 @@ describe('contains: a string per row first, ids between keystrokes (R5)', () => 
     expect(ids(t)).toEqual(want(data, '/A'))
   })
 
+  it('the most frequent text is the empty one: the column gets its ids all the same', async () => {
+    // (An empty text read most often was taken for "no text read twice": no ids, ever.)
+    const data: R[] = Array.from({ length: 20_000 }, (_, i) => ({
+      id: i,
+      n: 0,
+      c: (i * 7919) % 100 < 40 ? '' : `City ${(i * 31) % 3_000} Xy`,
+    }))
+    const distinct = new Set(data.map((r) => r.c)).size
+    const { t, held } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    expect(ids(t)).toEqual(want(data, 'y 1'))
+    expect(held()[0]?.to).toBeUndefined()
+    await settle()
+    expect(held()[0]?.ids).toBeInstanceOf(Uint16Array)
+    expect(held()[0]?.texts).toHaveLength(distinct + 1)
+    for (const q of ['', 'city 29', 'XY']) {
+      t.setColumnFilter('c', { type: 'contains', value: q })
+      expect(ids(t)).toEqual(q ? want(data, q) : data.map((r) => r.id))
+    }
+  })
+
   it('texts that differ by case or normal form keep an id each: matched as specified', async () => {
     const data: R[] = Array.from({ length: 6_000 }, (_, i) => ({
       id: i,
