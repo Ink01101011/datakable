@@ -89,7 +89,7 @@ type Ids = Uint8Array | Uint16Array | Uint32Array
  *   matches each distinct text once and reads its id per row;
  * - `ids` undefined: `texts[r]` is row `r`'s folded string.
  *
- * A column of few texts gets ids at once ({@link sample}). Any other column answers with a
+ * A column of few texts gets ids at once ({@link begin}). Any other column answers with a
  * string per row first, which is what a keystroke over cells not folded yet does fastest, and
  * gets its ids from those strings afterwards, between keystrokes ({@link toIds}).
  */
@@ -154,29 +154,44 @@ function equals(fv: unknown): Compiled {
   }
 }
 
-/** Cells {@link sample} reads. */
+/** Cells {@link begin} reads. */
 const SAMPLE = 1024
 
-/** A column gets ids at once when {@link sample} reads at most this many texts. */
+/** A column gets ids at once when {@link begin} reads at most this many texts. */
 const FEW = 64
 
 /**
  * Ids are made ({@link toIds}) while a column's distinct texts are at most this share of its
- * rows.
+ * rows. Beyond, a later keystroke over ids is no faster than over a string per row (at 100k
+ * rows of texts drawn at random, 67 to 73 % of them distinct: 1.5-1.6 ms against 1.3-1.5).
  */
-const MOST = 0.5
+const MOST = 0.75
 
 /**
- * Reads {@link SAMPLE} cells of `values` at pseudo-random rows (MINSTD, a fixed seed: evenly or
- * golden-ratio spaced rows step in phase with a periodic column and see no repeat; a text read
- * again at the row it was first read at is no repeat). Returns `true` for a column of few texts
- * (at most {@link FEW} read), else the text read most often if one was read twice.
+ * The folded cells of `values` before their first run, in the shape that {@link SAMPLE} cells
+ * read at pseudo-random rows call for (MINSTD, a fixed seed: evenly or golden-ratio spaced rows
+ * step in phase with a periodic column and see no repeat; a text read again at the row it was
+ * first read at is no repeat):
+ * - at most {@link FEW} texts read: ids at once (their lookups are few and cheap);
+ * - else a string per row, the rows of the text read most often sharing one string, and the
+ *   ids made afterwards ({@link toIds}), unless the column looks mostly distinct: then no
+ *   work is started (100k e-mail addresses with a placeholder in 5 % of the rows, counted up
+ *   to 75,000 texts only to give up, answered the third keystroke in 1.26 ms instead of 1.07).
+ *
+ * "Mostly distinct" is an estimate of the distinct texts of the whole column. The cells whose
+ * text the sample read once stand for the rows of rare texts; the texts it read exactly twice
+ * tell how many rare texts there are, as in Chao's estimator: about `once² / (2 * twice)`, each
+ * rare row holding one of them at random. No text read twice means that the rare ones are all
+ * different. Read too high, a column keeps its strings (as in 2.2.0); read too low (frequent
+ * values among distinct ones fill the "twice" count), it is counted exactly by {@link toIds}:
+ * the estimate decides no keystroke's speed.
  */
-function sample(values: ColumnValues): string | true | undefined {
+function begin(values: ColumnValues): Folds {
   const n = values.length
   /** Per text: the row it was read at (once), or minus the number of rows (-2, -3, ...). */
   const at = new Map<string, number>()
   let x = 1
+  let cells = 0
   let top: string | undefined
   let most = 0
   for (let i = 0; i < SAMPLE; i++) {
@@ -186,6 +201,7 @@ function sample(values: ColumnValues): string | true | undefined {
     if (typeof v === 'string') {
       const p = at.get(v)
       if (p !== r) {
+        cells++
         const c = p === undefined ? r : p < 0 ? p - 1 : -2
         at.set(v, c)
         if (c < most) {
@@ -195,7 +211,25 @@ function sample(values: ColumnValues): string | true | undefined {
       }
     }
   }
-  return at.size > FEW ? top : true
+  if (at.size <= FEW) return { ids: new Uint8Array(n), texts: [undefined] }
+  const f: Folds = { texts: new Array<string | undefined>(n) }
+  let once = 0
+  let twice = 0
+  for (const c of at.values()) {
+    if (c >= 0) once++
+    else if (c > -3) twice++
+  }
+  // The rows of rare texts, and how many texts they hold.
+  const rare = (n * once) / cells
+  const pool = (once * once) / (2 * twice)
+  if ((twice ? pool * (1 - Math.exp(-rare / pool)) : rare) > MOST * n) f.to = 0
+  // The rows of the most frequent text (an empty one too) share its folded string, and the
+  // loop of a run is as it was.
+  if (top !== undefined) {
+    const low = fold(top)
+    for (let r = 0; r < n; r++) if (values[r] === top) f.texts[r] = low
+  }
+  return f
 }
 
 /** Rows that {@link toIds} gives their ids between two looks at the clock. */
@@ -293,19 +327,7 @@ function contains(fv: unknown, values: ColumnValues): Compiled {
   const needle = fold(fv)
   let f = was as Folds
   if (!was) {
-    const top = sample(values)
-    f =
-      top === true
-        ? { ids: new Uint8Array(values.length), texts: [undefined] }
-        : { texts: new Array<string | undefined>(values.length) }
-    // No text read twice: a column of distinct texts, which keeps its strings. Else the rows of
-    // the most frequent text (an empty one too) share its folded string, and the loop below is
-    // as it was.
-    if (top === undefined) f.to = 0
-    else if (top !== true) {
-      const low = fold(top)
-      for (let r = 0; r < values.length; r++) if (values[r] === top) f.texts[r] = low
-    }
+    f = begin(values)
     folded.set(values, new WeakRef(f))
   }
   const texts = f.texts

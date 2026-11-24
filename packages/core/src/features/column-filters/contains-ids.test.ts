@@ -9,7 +9,9 @@ import { columnFilters } from './index'
 // distinct text, 1, 2 or 4 bytes per row) afterwards, in slices between keystrokes. Made within
 // the first keystroke, the ids cost it a Map lookup per row: 12 to 18 ms at 100k rows of 20,000
 // to 70,000 distinct texts where a string per row takes 7 to 9 (owner rule: no slowdown traded
-// for memory). Only a column of few texts gets its ids at once (its lookups are cheap).
+// for memory). Only a column of few texts gets its ids at once (its lookups are cheap). A column
+// that an estimate from the sampled cells reads as mostly distinct starts no work, and one
+// counted past three quarters of its rows distinct keeps its strings.
 //
 // The ids are background work of the table (`Slicer.idle`): in the browser only (`document`),
 // first slice two frames after the run that asked. A fast clock (every reading +100 ms) ends
@@ -425,40 +427,80 @@ describe('contains: a string per row first, ids between keystrokes (R5)', () => 
     expect(held()[0]?.ids).toBeUndefined()
   })
 
-  for (const p of [1, 20, 45]) {
-    it(`${p} % of the rows one text, the others distinct: the count gives up past half of the rows, the strings stay`, async () => {
+  for (const p of [1, 5, 20]) {
+    it(`${p} % of the rows one text, the others distinct: read as mostly distinct, no work is started`, async () => {
       const data: R[] = Array.from({ length: 20_000 }, (_, i) => ({
         id: i,
         n: 0,
         c: (i * 7919) % 100 < p ? 'N/A' : `Mail${i}@Example.com`,
       }))
       const { t, held } = probed(data)
-      const count = countFolds()
       t.setColumnFilter('c', { type: 'contains', value: 'l1' })
       expect(ids(t)).toEqual(want(data, 'l1'))
-      const f = held()[0] as Shape
-      const set = vi.spyOn(Map.prototype, 'set')
-      const before = set.mock.calls.length
-      count.calls = 0
-      await settle()
-      const made = count.calls
-      expect(f.to).toBe(0)
-      expect(f.ids).toBeUndefined()
-      expect(f.texts).toHaveLength(20_000)
-      // It stopped in the step of 8,192 rows that passed 10,000 distinct texts, and folded
-      // nothing.
-      expect(set.mock.calls.length - before).toBeGreaterThanOrEqual(10_000)
-      expect(set.mock.calls.length - before).toBeLessThan(10_000 + STEP)
-      expect(made).toBe(0)
-      // No keystroke starts it again.
-      let got: number[] = []
-      const folds = during(count, () => {
-        t.setColumnFilter('c', { type: 'contains', value: '/a' })
-        got = ids(t)
-      })
-      expect(got).toEqual(want(data, '/a'))
       expect(vi.getTimerCount()).toBe(0)
-      expect(folds).toBe(1)
+      expect(held()[0]?.to).toBe(0)
+      await settle()
+      expect(held()[0]?.ids).toBeUndefined()
+      expect(held()[0]?.texts).toHaveLength(20_000)
+      t.setColumnFilter('c', { type: 'contains', value: '/a' })
+      expect(ids(t)).toEqual(want(data, '/a'))
+    })
+  }
+
+  it('four rows in five distinct, the others from 300 values (read as repeating): the count gives up past three quarters, the strings stay', async () => {
+    // The frequent values fill the estimate's "twice" count: the column is counted exactly.
+    const data: R[] = Array.from({ length: 20_000 }, (_, i) => ({
+      id: i,
+      n: 0,
+      c: (i * 7919) % 100 < 20 ? `Freq ${(i * 31) % 300} Value` : `Mail${i}@Example.com`,
+    }))
+    expect(new Set(data.map((r) => r.c)).size).toBeGreaterThan(0.8 * 20_000)
+    const { t, held } = probed(data)
+    const count = countFolds()
+    t.setColumnFilter('c', { type: 'contains', value: 'l1' })
+    expect(ids(t)).toEqual(want(data, 'l1'))
+    const f = held()[0] as Shape
+    expect(f.to).toBeUndefined()
+    const set = vi.spyOn(Map.prototype, 'set')
+    const before = set.mock.calls.length
+    count.calls = 0
+    await settle()
+    const made = count.calls
+    expect(f.to).toBe(0)
+    expect(f.ids).toBeUndefined()
+    expect(f.texts).toHaveLength(20_000)
+    // It stopped in the step of 8,192 rows that passed 15,000 distinct texts, and folded
+    // nothing.
+    expect(set.mock.calls.length - before).toBeGreaterThanOrEqual(15_000)
+    expect(set.mock.calls.length - before).toBeLessThan(15_000 + STEP)
+    expect(made).toBe(0)
+    // No keystroke starts it again.
+    let got: number[] = []
+    const folds = during(count, () => {
+      t.setColumnFilter('c', { type: 'contains', value: 'freq 1' })
+      got = ids(t)
+    })
+    expect(got).toEqual(want(data, 'freq 1'))
+    expect(vi.getTimerCount()).toBe(0)
+    expect(folds).toBe(1)
+  })
+
+  for (const p of [30, 45]) {
+    it(`${p} % of the rows one text, the others distinct: ids (at most three quarters of the rows distinct)`, async () => {
+      const data: R[] = Array.from({ length: 20_000 }, (_, i) => ({
+        id: i,
+        n: 0,
+        c: (i * 7919) % 100 < p ? 'N/A' : `Mail${i}@Example.com`,
+      }))
+      const distinct = new Set(data.map((r) => r.c)).size
+      const { t, held } = probed(data)
+      t.setColumnFilter('c', { type: 'contains', value: 'l1' })
+      expect(ids(t)).toEqual(want(data, 'l1'))
+      await settle()
+      expect(held()[0]?.ids).toBeInstanceOf(Uint16Array)
+      expect(held()[0]?.texts).toHaveLength(distinct + 1)
+      t.setColumnFilter('c', { type: 'contains', value: '/a' })
+      expect(ids(t)).toEqual(want(data, '/a'))
     })
   }
 

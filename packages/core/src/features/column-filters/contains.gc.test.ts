@@ -161,13 +161,12 @@ describe('contains memory at 100k rows (R2 N4, N5)', () => {
     // to 65,535 texts (a column of 25,000 kept a string per row, as the distinct one does).
     expect(mb[6] as number).toBeLessThan((mb[1_025] as number) - 0.05)
     expect(mb[25_000] as number).toBeLessThan((mb[N] as number) - 1.5)
-    // R4 P2: 50,000 texts, each in two rows, had ids here (this line read "less than the
-    // distinct column - 1.5"). Half of the rows distinct is now a column of mostly distinct
-    // texts: with ids its first keystroke took 15.4 ms against 9.9 with a string per row, as
-    // before 2.3.0 (owner rule: speed is not traded for memory), so it keeps one per row again.
-    // R5: the ids are made after the first keystroke, up to half of the rows distinct (beyond,
-    // a later keystroke over ids is no faster than over a string per row).
-    expect(mb[50_000] as number).toBeGreaterThan((mb[25_000] as number) + 1.5)
+    // R4 P2: 50,000 texts, each in two rows, had ids here ("less than the distinct column -
+    // 1.5"), then kept a string per row: with ids made within the first keystroke, that
+    // keystroke took 15.4 ms against 9.9 (owner rule: speed is not traded for memory). R5: the
+    // ids are made after the first keystroke, up to three quarters of the rows distinct, so the
+    // column has them again and this line reads as it first did.
+    expect(mb[50_000] as number).toBeLessThan((mb[N] as number) - 1.5)
   })
 
   it('a cleared contains filter keeps no more than a cleared equals filter', async () => {
