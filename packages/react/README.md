@@ -10,7 +10,7 @@ React bindings for DataKable: the `useDataTable` hook over the
 [`datakable/react`](https://github.com/Ink01101011/datakable/tree/main/packages/datakable), whose `useDataTable` also installs the default feature
 preset; this package installs **no** features unless you pass them.
 
-> Version 1.0: the public API is stable and follows semantic versioning from here. Guides,
+> The public API has been stable since 1.0 and follows semantic versioning. Guides,
 > examples and troubleshooting: the [documentation](https://github.com/Ink01101011/datakable/blob/main/docs/README.md).
 
 ```bash

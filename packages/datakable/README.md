@@ -18,8 +18,10 @@ This is the batteries-included entry. `datakable` is framework-free: it re-expor
 > `datakable/react`: replace `from 'datakable'` with `from 'datakable/react'` in a React app
 > ([migrating from 1.x](https://github.com/Ink01101011/datakable/blob/main/docs/how-to-use/entry-points.md#migrating-from-1x)).
 
-> The public API is stable and follows semantic versioning from here. Guides,
-> examples and troubleshooting: the [documentation](https://github.com/Ink01101011/datakable/blob/main/docs/README.md).
+> The public API is stable and follows semantic versioning. Guides, examples and
+> troubleshooting: the [documentation](https://github.com/Ink01101011/datakable/blob/main/docs/README.md).
+> New in 2.3: faster search keystrokes and less memory for string sorts and `contains` filters,
+> with no API change ([what's new in 2.3](https://github.com/Ink01101011/datakable/blob/main/docs/whats-new-in-2.3.md)).
 
 ## Install
 

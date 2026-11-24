@@ -4,8 +4,37 @@ DataKable is a type-safe generic data table for React: zero-config by default, h
 need it. `useDataTable({ data })` sorts, filters, searches and paginates, with columns derived from
 the data; column keys are dot-paths of your row type, so a typo is a compile error; and every
 problem becomes a diagnostic with a stable `DK_*` code, the exact location and a concrete fix. This
-is the central index of the docs for version 1.0: every guide, example and troubleshooting page is
-linked from here.
+is the central index of the docs: every guide, example and troubleshooting page is linked from
+here.
+
+**New in 2.3:** faster search keystrokes, less memory for string sorts and `contains` filters, and
+more combinations held to the 5 MB memory budget, with no API change and nothing to do on
+upgrade. See [What's new in 2.3](whats-new-in-2.3.md).
+
+## What you can rely on
+
+Each point is checked by a test, a budget or a script in the repository.
+
+- **At most 5 MB of table state at 100,000 rows.** CI fails when a memory scenario keeps more
+  than 5 MB beyond the data
+  ([`budgets/memory.budget.test.ts`](../budgets/memory.budget.test.ts)). The scenarios, their
+  readings and the combinations not held yet are in [Performance](how-to-use/performance.md#budgets).
+- **No task over 50 ms.** Building the search index and sorting strings at 100k rows run in
+  slices; the release gate fails a longest task over 50 ms, and a type, sort or page response at
+  10k rows of 100 ms or more, under a 4x CPU throttle
+  ([`budgets/interaction.budget.test.ts`](../budgets/interaction.budget.test.ts)).
+- **A bundle size that cannot creep.** Each entry point has a gzip size limit that CI enforces
+  ([`scripts/size-limits.mjs`](../scripts/size-limits.mjs)).
+- **Exact results.** What the table caches between keystrokes and data versions is tested against
+  a table computed from scratch, over randomised sequences of edits.
+- **Typed, documented diagnostics.** Every `DK_*` code has a section in the
+  [diagnostics reference](how-to-fix/errors.md) with a real example; a test fails when one is
+  missing.
+- **Headless, React or server.** The `datakable` entry runs without React and under React Server
+  Components; see [Entry points](how-to-use/entry-points.md) and
+  [Server rendering (SSR)](how-to-use/ssr.md).
+- **Docs that compile.** Every TypeScript example on these pages is compiled against the
+  built packages ([below](#contributing-to-the-docs)).
 
 ## Start here
 
@@ -90,7 +119,8 @@ Each package README is the API reference for that package:
 
 DataKable follows semantic versioning from 1.0: a breaking change to the public API, including a
 `DK_*` code's meaning, ships only in a new major version. `core`, `react` and `datakable` always
-share one version.
+share one version. What each release changed: [What's new in 2.3](whats-new-in-2.3.md), and the
+[changelog](../packages/datakable/CHANGELOG.md).
 
 ## Contributing to the docs
 

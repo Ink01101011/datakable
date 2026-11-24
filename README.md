@@ -18,9 +18,41 @@ Type-safe generic data table for React: zero-config by default, headless when yo
 - **Pay for what you use.** One entry per feature, an index-based pipeline, and development-only
   checks and message text stripped from production builds.
 
-> Version 1.0: the public API is stable and follows semantic versioning from here. Guides,
-> examples and troubleshooting live in the [documentation](docs/README.md); the design is in the
+> The public API has been stable since 1.0 and follows semantic versioning. New in 2.3: faster
+> search keystrokes and less memory for string sorts and `contains` filters, with no API change
+> ([what's new in 2.3](docs/whats-new-in-2.3.md)). Guides, examples and troubleshooting live in
+> the [documentation](docs/README.md); the design is in the
 > [design spec](docs/superpowers/specs/2026-10-12-core-api-design.md).
+
+## What you can rely on
+
+Each point is checked by a test, a budget or a script in this repository.
+
+- **At most 5 MB of table state at 100,000 rows.** CI fails when a memory scenario (filters,
+  sorts, searches, zero-config tables) keeps more than 5 MB beyond the data:
+  [`budgets/memory.budget.test.ts`](budgets/memory.budget.test.ts). The scenarios, their readings
+  and the combinations not held yet (#135) are listed in
+  [Performance](docs/how-to-use/performance.md#budgets).
+- **No task over 50 ms.** Building the search index and sorting strings at 100k rows run in
+  slices: the release gate (`pnpm check:budgets`) fails a longest task over 50 ms, and a type,
+  sort or page response at 10k rows of 100 ms or more, under a 4x CPU throttle
+  ([`budgets/interaction.budget.test.ts`](budgets/interaction.budget.test.ts); shared CI runners
+  print these timings instead of failing on them).
+- **A bundle size that cannot creep.** Each entry point has a gzip size limit that CI enforces
+  ([`scripts/size-limits.mjs`](scripts/size-limits.mjs)); raising one needs a stated reason.
+- **Exact results.** What the table caches between keystrokes and data versions (search scores
+  and words, collation ranks, `contains` folds) is tested against a table computed from scratch,
+  over randomised sequences of edits. The search engine upgrade is tested against results
+  recorded with the previous version
+  ([`ex-search-2.2.test.ts`](packages/core/src/features/search/ex-search-2.2.test.ts)).
+- **Typed, documented diagnostics.** Every `DK_*` code has a section in the
+  [diagnostics reference](docs/how-to-fix/errors.md) with a real example, and a test fails when
+  one is missing. Type errors are checked by type tests (`*.test-d.ts`).
+- **Headless, React or server.** `datakable` loads and runs without React and under React Server
+  Components (`pnpm check:pkg`), and CI loads the packed packages on Node 18.18, the lowest
+  supported version.
+- **Docs that compile.** Every TypeScript example in these docs and READMEs is compiled, and a
+  test fails when a page and its example file differ.
 
 ## Quick start
 
