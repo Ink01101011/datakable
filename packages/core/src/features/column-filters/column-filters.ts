@@ -301,8 +301,9 @@ export const columnFilters = (opts: ColumnFiltersOptions = {}) => {
       const out = filterRows(indices, state, ctx, used)
       // Cells that no filter uses any more (cleared, replaced, new data): their ids are no
       // longer made, from now (not from the work's next slice: until then it would keep them).
+      // (A filter that keeps nothing holds `undefined`: no work is keyed by it.)
       for (const keep of held) {
-        if (keep && !used.includes(keep)) (ctx as Idler)[IDLE]?.(keep as object)
+        if (!used.includes(keep)) (ctx as Idler)[IDLE]?.(keep as object)
       }
       held = used
       return out
