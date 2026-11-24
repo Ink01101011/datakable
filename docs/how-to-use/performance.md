@@ -49,8 +49,8 @@ building its module state, which a page pays once whatever the table holds: 0.44
 scenario run on its own (the harness fails a scenario whose warm-up leaves more than 1.25 MB), and
 0.50 MB for the first table of a process, built on 64 rows and destroyed
 (`budgets/first-table.budget.test.ts`, limit 0.75 MB). The same file then builds and destroys a
-table of 100k rows and one of 200k rows, each on data of its own: they leave -0.04 to 0.34 MB and
-0.05 to 0.07 MB (6 runs; limits 0.5 and 0.25 MB), so state that grows with the largest data a
+table of 100k rows and one of 200k rows, each on data of its own: they leave -0.04 to 0.36 MB and
+0.05 to 0.11 MB (11 runs; limits 0.5 and 0.25 MB), so state that grows with the largest data a
 page has shown cannot go unnoticed. The run on 64 rows makes a reading count
 what only the most recent table keeps. V8 is told to keep the bytecode of functions that have not
 run for a while (`--no-flush-bytecode`), so that a reading cannot depend on how many collections

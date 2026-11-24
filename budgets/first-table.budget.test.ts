@@ -43,8 +43,9 @@ it(`the first table of a process, 64 rows, built and destroyed: ≤ ${FIRST_TABL
 // scenario's warm residual alone, under that cap. So the same table at 100k rows, then at 200k,
 // each with data of its own that is released with it:
 // - after the 100k rows stays the code that a large run compiles and nothing sized to the rows:
-//   -0.04 to 0.34 MB in 6 runs;
-// - the 200k rows, twice as many as any table before, leave nothing more: 0.05-0.07 MB in 6 runs.
+//   -0.04 to 0.36 MB in 11 runs;
+// - the 200k rows, twice as many as any table before, leave nothing more: 0.05-0.11 MB in 11
+//   runs.
 // An array of one entry per row of the largest data fails both (0.76 MB for 100k rows, 0.76 MB
 // more for 200k), one built for the first large table and kept fails the first.
 
