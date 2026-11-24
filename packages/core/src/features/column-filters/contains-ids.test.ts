@@ -1,0 +1,791 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PROBE, type Releasable } from '../../pipeline/release'
+import { IDLE_MS } from '../../pipeline/slice'
+import { createTable } from '../../table/create-table'
+import { columnFilters } from './index'
+
+// R5 (2.3.0): a `contains` filter answers its first keystroke from one folded string per row,
+// the fastest pass over cells not folded yet, and the column gets its ids (one folded string per
+// distinct text, 1, 2 or 4 bytes per row) afterwards, in slices between keystrokes. Made within
+// the first keystroke, the ids cost it a Map lookup per row: 12 to 18 ms at 100k rows of 20,000
+// to 70,000 distinct texts where a string per row takes 7 to 9 (owner rule: no slowdown traded
+// for memory). Only a column of few texts gets its ids at once (its lookups are cheap).
+//
+// The ids are background work of the table (`Slicer.idle`): in the browser only (`document`),
+// first slice two frames after the run that asked. A fast clock (every reading +100 ms) ends
+// each slice at its first yield: 8,192 rows (STEP) per timer turn.
+
+type R = { id: number; n: number; c: unknown }
+type Shape = {
+  ids?: Uint8Array | Uint16Array | Uint32Array
+  texts: unknown[]
+  to?: { r: number; f: Shape } | 0
+}
+
+/** A seeded PRNG (mulberry32): the runs are reproducible. */
+function rng(seed: number) {
+  let s = seed >>> 0
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0
+    let t = s
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** The real method: the expectations fold outside the count of {@link countFolds}. */
+const lower = String.prototype.toLowerCase
+
+/** `contains` as specified (§6.1): case-insensitive, NFC, a substring of the cell. */
+const fold = (s: string) => lower.call(s).normalize('NFC')
+const matches = (cell: unknown, needle: string): boolean =>
+  typeof cell === 'string'
+    ? fold(cell).includes(fold(needle))
+    : Array.isArray(cell) && cell.some((e) => matches(e, needle))
+
+const ids = (t: { getRowModel(): { rows: readonly { original: unknown }[] } }) =>
+  t.getRowModel().rows.map((r) => (r.original as R).id)
+
+function probed(data: R[]) {
+  const f = columnFilters()
+  const t = createTable({ data, rowKey: 'id', features: [f], onDiagnostic() {} })
+  const held = (): Shape[] =>
+    ((f as Releasable)[PROBE] as () => { held: Shape[] })().held.filter(Boolean)
+  return { t, held }
+}
+
+const CODE = /^DK_[A-Z0-9_]+$/
+
+/** Counts String#toLowerCase calls (one per folded text), not those on a diagnostic's code. */
+function countFolds() {
+  const real = String.prototype.toLowerCase
+  const count = { calls: 0 }
+  vi.spyOn(String.prototype, 'toLowerCase').mockImplementation(function (this: string) {
+    if (!CODE.test(String(this))) count.calls++
+    return real.call(this)
+  })
+  return count
+}
+
+/** The folds of `act` alone (read before any expectation: chai lower-cases type names). */
+const during = (count: { calls: number }, act: () => unknown) => {
+  count.calls = 0
+  act()
+  return count.calls
+}
+
+let clock = 0
+/**
+ * Every slice ends at its first yield (8,192 rows): each reading of the clock is 9 ms later, past
+ * a slice (8 ms) and short of the 50 ms of DK_PERF_HINT for a run.
+ */
+const fastClock = () =>
+  vi.spyOn(performance, 'now').mockImplementation(() => {
+    clock += 9
+    return clock
+  })
+
+/** One timer turn (a fake timer set to 0 ms from a timer callback fires 1 ms later). */
+const turn = (ms = 1) => vi.advanceTimersByTimeAsync(ms)
+/** Lets the background work end. */
+const settle = () => turn(60_000)
+
+/** `rows` rows over `d` distinct texts, each cell a separate string, the texts interleaved. */
+const spread = (rows: number, d: number): R[] =>
+  Array.from({ length: rows }, (_, i) => ({ id: i, n: i % 100, c: `City ${(i * 7919) % d} Xy` }))
+
+/** Rows that the background work gives their ids per step (match.ts STEP). */
+const STEP = 8_192
+
+const want = (data: R[], q: string) => data.filter((r) => matches(r.c, q)).map((r) => r.id)
+
+beforeEach(() => {
+  vi.stubGlobal('document', {})
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('contains: a string per row first, ids between keystrokes (R5)', () => {
+  for (const d of [1_025, 5_000, 9_000]) {
+    it(`${d.toLocaleString('en')} texts over 20,000 rows: the first keystroke folds each row and looks none up; then one string per text`, async () => {
+      const data = spread(20_000, d)
+      const { t, held } = probed(data)
+      const count = countFolds()
+      const get = vi.spyOn(Map.prototype, 'get')
+      const before = get.mock.calls.length
+      t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+      expect(ids(t)).toEqual(want(data, 'y 1'))
+      // The needle and the rows; those of the text the sample read most often share one fold.
+      expect(count.calls).toBeGreaterThan(20_000 - Math.ceil(20_000 / d))
+      expect(count.calls).toBeLessThanOrEqual(20_000 + 2)
+      // The 1,024 sampled cells, no lookup per row (the table's own Map reads are a few).
+      expect(get.mock.calls.length - before).toBeLessThan(1_024 + 100)
+      expect(held()[0]?.ids).toBeUndefined()
+      expect(held()[0]?.texts).toHaveLength(20_000)
+      // Nothing in the task of the keystroke, nothing before two frames have passed.
+      await turn(IDLE_MS - 1)
+      expect(held()[0]?.to).toBeUndefined()
+      count.calls = 0
+      await settle()
+      // The ids are made of the strings already folded: no text is folded twice.
+      const made = count.calls
+      expect(made).toBe(0)
+      const f = held()[0] as Shape
+      expect(f.ids).toBeInstanceOf(Uint16Array)
+      expect(f.ids).toHaveLength(20_000)
+      expect(f.texts).toHaveLength(d + 1)
+      expect(new Set(f.texts).size).toBe(d + 1)
+      expect(f.to).toBeUndefined()
+      expect(vi.getTimerCount()).toBe(0)
+      // A later keystroke folds its needle only, and asks for no more work.
+      let got: number[] = []
+      const folds = during(count, () => {
+        t.setColumnFilter('c', { type: 'contains', value: 'ty 19' })
+        got = ids(t)
+      })
+      expect(got).toEqual(want(data, 'ty 19'))
+      expect(folds).toBe(1)
+      expect(held()[0]).toBe(f)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+  }
+
+  it('a column of few texts gets its ids within the first keystroke: one fold per text', async () => {
+    const data = spread(20_000, 6)
+    const { t, held } = probed(data)
+    const count = countFolds()
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    expect(ids(t)).toEqual(want(data, 'y 1'))
+    expect(count.calls).toBe(6 + 1)
+    expect(held()[0]?.ids).toBeInstanceOf(Uint8Array)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('in slices of 8,192 rows; a keystroke in between reads the strings, which stay complete', async () => {
+    fastClock()
+    const data = spread(60_000, 5_000)
+    const { t, held } = probed(data)
+    const count = countFolds()
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    expect(ids(t)).toEqual(want(data, 'y 1'))
+    const f = held()[0] as Shape
+    await turn(IDLE_MS)
+    expect((f.to as { r: number }).r).toBe(STEP)
+    await turn()
+    expect((f.to as { r: number }).r).toBe(2 * STEP)
+    expect(f.ids).toBeUndefined()
+    let folds = 0
+    for (const q of ['ty 19', 'XY', 'zz', 'city 4']) {
+      let got: number[] = []
+      folds += during(count, () => {
+        t.setColumnFilter('c', { type: 'contains', value: q })
+        got = ids(t)
+      })
+      expect(got).toEqual(want(data, q))
+      expect(held()[0]).toBe(f)
+      expect(f.ids).toBeUndefined()
+      expect(f.texts).toHaveLength(60_000)
+      count.calls = 0
+      await turn()
+      folds += count.calls
+    }
+    // The needles only; one job, which went on through the keystrokes.
+    expect(folds).toBe(4)
+    expect((f.to as { r: number }).r).toBe(6 * STEP)
+    count.calls = 0
+    await settle()
+    folds = count.calls
+    expect(folds).toBe(0)
+    expect(f.ids).toBeInstanceOf(Uint16Array)
+    expect(f.texts).toHaveLength(5_001)
+    let got: number[] = []
+    folds = during(count, () => {
+      t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+      got = ids(t)
+    })
+    expect(got).toEqual(want(data, 'y 1'))
+    expect(folds).toBe(1)
+  })
+
+  it('a pipeline run that leaves the filter as it is (a memoised step) does not stop the work', async () => {
+    fastClock()
+    const data = spread(8_000, 2_000)
+    const { t, held } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    t.getRowModel()
+    const folds = held()[0] as Shape
+    await turn(IDLE_MS)
+    // A new options object with the same data: a run, the filter step served from its memo.
+    const compiled = vi.spyOn(String.prototype, 'toLowerCase')
+    t.setOptions({ data })
+    t.getRowModel()
+    expect(compiled).not.toHaveBeenCalled()
+    await settle()
+    expect(folds.ids).toBeInstanceOf(Uint16Array)
+    expect(ids(t)).toEqual(want(data, 'y 1'))
+  })
+
+  for (const [name, off] of [
+    ['cleared', (t: ReturnType<typeof probed>['t']) => t.setColumnFilter('c', undefined as never)],
+    [
+      "emptied ('')",
+      (t: ReturnType<typeof probed>['t']) =>
+        t.setColumnFilter('c', { type: 'contains', value: '' }),
+    ],
+    [
+      'replaced by another kind',
+      (t: ReturnType<typeof probed>['t']) =>
+        t.setColumnFilter('c', { type: 'equals', value: 'City 1 Xy' }),
+    ],
+  ] as const) {
+    it(`${name} while the ids are made: the work stops; typed back, it goes on from where it was`, async () => {
+      fastClock()
+      const data = spread(40_000, 5_000)
+      const { t, held } = probed(data)
+      const count = countFolds()
+      t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+      expect(ids(t)).toEqual(want(data, 'y 1'))
+      const f = held()[0] as Shape
+      await turn(IDLE_MS)
+      await turn()
+      off(t)
+      t.getRowModel()
+      // The feature lets go of the strings (weakly held from here: the next collection frees
+      // them, with the ids half made).
+      expect(held()).toEqual([])
+      await turn(1_000)
+      expect((f.to as { r: number }).r).toBe(2 * STEP)
+      expect(vi.getTimerCount()).toBe(0)
+      // Typed back before a collection: the same strings, no fold but the needle, and the work
+      // goes on.
+      let got: number[] = []
+      const folds = during(count, () => {
+        t.setColumnFilter('c', { type: 'contains', value: 'ty 19' })
+        got = ids(t)
+      })
+      expect(got).toEqual(want(data, 'ty 19'))
+      expect(held()[0]).toBe(f)
+      expect(folds).toBe(1)
+      count.calls = 0
+      await turn(IDLE_MS)
+      const one = count.calls
+      expect((f.to as { r: number }).r).toBe(3 * STEP)
+      count.calls = 0
+      await settle()
+      const rest = count.calls
+      expect(f.ids).toBeInstanceOf(Uint16Array)
+      expect(f.texts).toHaveLength(5_001)
+      expect(one + rest).toBe(0)
+      t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+      expect(ids(t)).toEqual(want(data, 'y 1'))
+    })
+  }
+
+  it('new data while the ids are made: the old work stops, the new array is folded for itself', async () => {
+    fastClock()
+    const data = spread(20_000, 5_000)
+    const { t, held } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    expect(ids(t)).toEqual(want(data, 'y 1'))
+    const old = held()[0] as Shape
+    await turn(IDLE_MS)
+    // A row mutated in place, passed in a new array.
+    ;(data[7] as R).c = 'Edited Xy 1'
+    const next = data.slice()
+    next[9] = { id: 9, n: 9, c: 'another xY 1' }
+    t.setOptions({ data: next })
+    expect(ids(t)).toEqual(want(next, 'y 1'))
+    expect(ids(t)).toContain(7)
+    expect(ids(t)).toContain(9)
+    const now = held()[0] as Shape
+    expect(now).not.toBe(old)
+    await settle()
+    expect((old.to as { r: number }).r).toBe(STEP)
+    expect(old.ids).toBeUndefined()
+    expect(now.ids).toBeInstanceOf(Uint16Array)
+    expect(now.texts).toHaveLength(new Set(next.map((r) => r.c)).size + 1)
+    expect(ids(t)).toEqual(want(next, 'y 1'))
+    t.setColumnFilter('c', { type: 'contains', value: 'edited' })
+    expect(ids(t)).toEqual([7])
+  })
+
+  it('destroy() while the ids are made: no slice runs afterwards, nothing is held', async () => {
+    fastClock()
+    const data = spread(20_000, 5_000)
+    const { t, held } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    t.getRowModel()
+    const f = held()[0] as Shape
+    await turn(IDLE_MS)
+    t.destroy()
+    expect(held()).toEqual([])
+    await turn(60_000)
+    expect((f.to as { r: number }).r).toBe(STEP)
+    expect(f.ids).toBeUndefined()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('destroy() before the first slice: none runs', async () => {
+    const data = spread(20_000, 5_000)
+    const { t, held } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    t.getRowModel()
+    const f = held()[0] as Shape
+    t.destroy()
+    await turn(60_000)
+    expect(f.to).toBeUndefined()
+    expect(f.ids).toBeUndefined()
+  })
+
+  it('rows a filter in front hides get their ids too: when they arrive nothing is folded', async () => {
+    const data = spread(20_000, 5_000)
+    const { t, held } = probed(data)
+    const count = countFolds()
+    t.setColumnFilter('n', { type: 'range', value: { max: 9 } })
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    const shown = data.filter((r) => r.n <= 9)
+    expect(ids(t)).toEqual(want(shown, 'y 1'))
+    // The rows the range lets through, the needle, the sample's most frequent text.
+    expect(count.calls).toBeLessThanOrEqual(shown.length + 2)
+    count.calls = 0
+    await settle()
+    const made = count.calls
+    // The background work folds the texts that no shown row holds, once each (one of them may
+    // be the sample's most frequent text, folded before).
+    const fresh = 5_000 - new Set(shown.map((r) => r.c)).size
+    expect(made).toBeGreaterThanOrEqual(fresh - 1)
+    expect(made).toBeLessThanOrEqual(fresh)
+    const f = held()[0] as Shape
+    expect(f.ids).toBeInstanceOf(Uint16Array)
+    expect(f.texts).toHaveLength(5_001)
+    const get = vi.spyOn(Map.prototype, 'get')
+    const before = get.mock.calls.length
+    let wider: number[] = []
+    let all: number[] = []
+    const folds = during(count, () => {
+      t.setColumnFilter('n', { type: 'range', value: { max: 60 } })
+      wider = ids(t)
+      t.setColumnFilter('n', undefined as never)
+      all = ids(t)
+    })
+    const lookups = get.mock.calls.length - before
+    expect(wider).toEqual(
+      want(
+        data.filter((r) => r.n <= 60),
+        'y 1',
+      ),
+    )
+    expect(all).toEqual(want(data, 'y 1'))
+    // The needle, once per run.
+    expect(folds).toBe(2)
+    expect(lookups).toBeLessThan(100)
+  })
+
+  it('the widening of the range arrives while the ids are made: folded per row, each row once', async () => {
+    fastClock()
+    const data = spread(20_000, 5_000)
+    const { t, held } = probed(data)
+    const count = countFolds()
+    t.setColumnFilter('n', { type: 'range', value: { max: 9 } })
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    t.getRowModel()
+    await turn(IDLE_MS)
+    await turn()
+    t.setColumnFilter('n', { type: 'range', value: { max: 60 } })
+    expect(ids(t)).toEqual(
+      want(
+        data.filter((r) => r.n <= 60),
+        'y 1',
+      ),
+    )
+    await settle()
+    t.setColumnFilter('n', undefined as never)
+    expect(ids(t)).toEqual(want(data, 'y 1'))
+    // At most every row once, the needle twice, the most frequent text.
+    expect(count.calls).toBeLessThanOrEqual(20_000 + 4)
+    expect(held()[0]?.ids).toBeInstanceOf(Uint16Array)
+  })
+
+  it('a column of distinct texts keeps its strings: no work is started', async () => {
+    const data: R[] = Array.from({ length: 20_000 }, (_, i) => ({
+      id: i,
+      n: 0,
+      c: `Mail${i}@Example.com`,
+    }))
+    const { t, held } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: 'l1' })
+    expect(ids(t)).toEqual(want(data, 'l1'))
+    expect(vi.getTimerCount()).toBe(0)
+    expect(held()[0]?.to).toBe(0)
+    expect(held()[0]?.ids).toBeUndefined()
+  })
+
+  for (const p of [1, 20, 45]) {
+    it(`${p} % of the rows one text, the others distinct: the count gives up past half of the rows, the strings stay`, async () => {
+      const data: R[] = Array.from({ length: 20_000 }, (_, i) => ({
+        id: i,
+        n: 0,
+        c: (i * 7919) % 100 < p ? 'N/A' : `Mail${i}@Example.com`,
+      }))
+      const { t, held } = probed(data)
+      const count = countFolds()
+      t.setColumnFilter('c', { type: 'contains', value: 'l1' })
+      expect(ids(t)).toEqual(want(data, 'l1'))
+      const f = held()[0] as Shape
+      const set = vi.spyOn(Map.prototype, 'set')
+      const before = set.mock.calls.length
+      count.calls = 0
+      await settle()
+      const made = count.calls
+      expect(f.to).toBe(0)
+      expect(f.ids).toBeUndefined()
+      expect(f.texts).toHaveLength(20_000)
+      // It stopped in the step of 8,192 rows that passed 10,000 distinct texts, and folded
+      // nothing.
+      expect(set.mock.calls.length - before).toBeGreaterThanOrEqual(10_000)
+      expect(set.mock.calls.length - before).toBeLessThan(10_000 + STEP)
+      expect(made).toBe(0)
+      // No keystroke starts it again.
+      let got: number[] = []
+      const folds = during(count, () => {
+        t.setColumnFilter('c', { type: 'contains', value: '/a' })
+        got = ids(t)
+      })
+      expect(got).toEqual(want(data, '/a'))
+      expect(vi.getTimerCount()).toBe(0)
+      expect(folds).toBe(1)
+    })
+  }
+
+  it('60 % of the rows one text: ids, though the sample reads over 64 texts', async () => {
+    const data: R[] = Array.from({ length: 20_000 }, (_, i) => ({
+      id: i,
+      n: 0,
+      c: (i * 7919) % 100 < 60 ? 'N/A' : `Mail${i}@Example.com`,
+    }))
+    const distinct = new Set(data.map((r) => r.c)).size
+    const { t, held } = probed(data)
+    const count = countFolds()
+    t.setColumnFilter('c', { type: 'contains', value: 'l1' })
+    expect(ids(t)).toEqual(want(data, 'l1'))
+    // The rows of 'N/A' share its folded string from the start.
+    expect(count.calls).toBe(distinct + 1)
+    expect(held()[0]?.ids).toBeUndefined()
+    await settle()
+    expect(held()[0]?.ids).toBeInstanceOf(Uint16Array)
+    expect(held()[0]?.texts).toHaveLength(distinct + 1)
+    t.setColumnFilter('c', { type: 'contains', value: '/A' })
+    expect(ids(t)).toEqual(want(data, '/A'))
+  })
+
+  it('texts that differ by case or normal form keep an id each: matched as specified', async () => {
+    const data: R[] = Array.from({ length: 6_000 }, (_, i) => ({
+      id: i,
+      n: 0,
+      c: `${i % 2 ? 'CITY' : 'city'} ${(i * 7919) % 1_500} ${i % 3 ? 'Zu\u0308rich' : 'Zürich'}`,
+    }))
+    const { t, held } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: 'zü' })
+    expect(ids(t)).toHaveLength(6_000)
+    await settle()
+    expect(held()[0]?.texts).toHaveLength(new Set(data.map((r) => r.c)).size + 1)
+    for (const q of ['ITY 7 ZÜ', 'city 7 zu\u0308', 'Y 14']) {
+      t.setColumnFilter('c', { type: 'contains', value: q })
+      expect(ids(t)).toEqual(want(data, q))
+    }
+  })
+
+  it('cells that are not strings keep no id: the same matches and the same report afterwards', async () => {
+    const data: R[] = spread(8_000, 2_000).map((r, i) =>
+      i % 9 === 0
+        ? { ...r, c: i % 2 ? null : i % 4 ? 42 : ['a', `City ${i} Xy`] }
+        : i % 11 === 0
+          ? { ...r, c: undefined }
+          : r,
+    )
+    const seen: { code: string; details: unknown }[] = []
+    const f = columnFilters()
+    const t = createTable({
+      data,
+      rowKey: 'id',
+      features: [f],
+      onDiagnostic: (d) => seen.push({ code: d.code, details: d.details }),
+    })
+    const held = (): Shape[] =>
+      ((f as Releasable)[PROBE] as () => { held: Shape[] })().held.filter(Boolean)
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    expect(ids(t)).toEqual(want(data, 'y 1'))
+    const first = seen.splice(0)
+    expect(first).toHaveLength(1)
+    await settle()
+    expect(held()[0]?.ids).toBeInstanceOf(Uint16Array)
+    t.setColumnFilter('c', { type: 'contains', value: 'Y 1' })
+    expect(ids(t)).toEqual(want(data, 'y 1'))
+    // Reported once, counted again with the same cells (a repeated diagnostic is counted).
+    expect(seen).toEqual([])
+    const again = t.getDiagnostics().filter((d) => d.code === 'DK_FILTER_TYPE_MISMATCH')
+    expect(again).toHaveLength(1)
+    expect(again[0]?.details).toEqual((first[0] as { details: unknown }).details)
+    expect(again[0]?.context.occurrences.count).toBe(2)
+  })
+
+  it('more than 255 and more than 65,535 texts: ids of two and four bytes, each width crossed in a slice', async () => {
+    const data: R[] = Array.from({ length: 210_000 }, (_, i) => ({
+      id: i,
+      n: 0,
+      c: `Wide ${i % 3 ? i % 100 : i} Text`,
+    }))
+    const distinct = new Set(data.map((r) => r.c)).size
+    expect(distinct).toBeGreaterThan(65_536)
+    const { t, held } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: 'e 12' })
+    expect(t.getRowModel().filteredCount).toBe(want(data, 'e 12').length)
+    await settle()
+    const f = held()[0] as Shape
+    expect(f.ids).toBeInstanceOf(Uint32Array)
+    expect(f.texts).toHaveLength(distinct + 1)
+    for (const q of ['e 12', 'Wide 99 ', 'wide 65535 t', 'wide 65536 t', 'e 209997']) {
+      t.setColumnFilter('c', { type: 'contains', value: q })
+      expect(ids(t)).toEqual(want(data, q))
+    }
+    const small = spread(3_000, 700)
+    const s = probed(small)
+    s.t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    s.t.getRowModel()
+    await settle()
+    expect(s.held()[0]?.ids).toBeInstanceOf(Uint16Array)
+    expect(ids(s.t)).toEqual(want(small, 'y 1'))
+  })
+
+  it('during SSR (no document) the strings stay: nothing is scheduled', async () => {
+    vi.unstubAllGlobals()
+    const data = spread(20_000, 5_000)
+    const { t, held } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    expect(ids(t)).toEqual(want(data, 'y 1'))
+    expect(vi.getTimerCount()).toBe(0)
+    await settle()
+    expect(held()[0]?.ids).toBeUndefined()
+    expect(held()[0]?.to).toBeUndefined()
+  })
+
+  it('a filter set in initialState gets its ids after the first row model', async () => {
+    const data = spread(20_000, 5_000)
+    const f = columnFilters()
+    const t = createTable({
+      data,
+      rowKey: 'id',
+      features: [f],
+      initialState: { columnFilters: { c: { type: 'contains', value: 'y 1' } } },
+      onDiagnostic() {},
+    })
+    expect(ids(t)).toEqual(want(data, 'y 1'))
+    await settle()
+    const held = ((f as Releasable)[PROBE] as () => { held: Shape[] })().held
+    expect(held[0]?.ids).toBeInstanceOf(Uint16Array)
+    expect(ids(t)).toEqual(want(data, 'y 1'))
+  })
+})
+
+// Case, accents (NFC / NFD), Greek final sigma, Turkish dotted / dotless i, ß, Thai combining
+// marks, emoji, whitespace.
+const POOL = [
+  'Bangkok',
+  'BANGKOK',
+  'São Paulo',
+  'São Paulo',
+  'Zürich',
+  'Zürich',
+  'ΟΔΟΣ',
+  'οδος',
+  'İstanbul',
+  'ıstanbul',
+  'Straße',
+  'STRASSE',
+  'กรุงเทพมหานคร',
+  'น้ำ',
+  '東京',
+  '🔥 hot',
+  ' a ',
+  '',
+  '__proto__',
+  'constructor',
+]
+const NEEDLES = [
+  'a',
+  'A',
+  'ok',
+  'são',
+  'zü',
+  'ος',
+  'Σ',
+  'i̇',
+  'ı',
+  'ß',
+  'ss',
+  'น้',
+  '🔥',
+  ' ',
+  'zz',
+  '1',
+  '7 x',
+  'M',
+]
+
+describe('contains: exact at every moment of the background work (R5, randomised)', () => {
+  type Mode = 'few' | 'mid' | 'half' | 'most' | 'distinct' | 'placeholder' | 'medium'
+  const MODES: Mode[] = ['few', 'mid', 'half', 'most', 'distinct', 'placeholder', 'medium']
+
+  /** One data version of `n` rows in a shape that takes ids at once, later, or never. */
+  function version(next: () => number, n: number, mode: Mode): R[] {
+    const pick = <T>(xs: readonly T[]) => xs[Math.floor(next() * xs.length)] as T
+    const d =
+      mode === 'few'
+        ? 5
+        : mode === 'mid'
+          ? Math.ceil(n / 6)
+          : mode === 'half'
+            ? Math.ceil(n * (0.4 + 0.2 * next()))
+            : n
+    return Array.from({ length: n }, (_, i) => {
+      const x = next()
+      let c: unknown
+      if (x < 0.01) c = pick([null, undefined, 7, ['Zürich', 'x'], [], Number.NaN])
+      else if (mode === 'distinct') c = `Mail${i}@Example.com ${pick(POOL)}`
+      else if (mode === 'placeholder') c = next() < 0.4 ? 'N/A' : `Mail${i} ${pick(POOL)}`
+      else if (mode === 'medium')
+        c = next() < 0.3 ? `Freq ${Math.floor(next() * 40)}` : `Mail${i} ${pick(POOL)}`
+      else if (mode === 'most') c = next() < 0.7 ? pick(POOL) : `M ${Math.floor(next() * d)} x`
+      else c = `${pick(POOL)} ${Math.floor(next() * d)} x`
+      return { id: i, n: Math.floor(next() * 100), c }
+    })
+  }
+
+  async function run(seed: number, steps: number, wait: (next: () => number) => Promise<void>) {
+    const next = rng(seed)
+    const pick = <T>(xs: readonly T[]) => xs[Math.floor(next() * xs.length)] as T
+    const n = 9_000 + Math.floor(next() * 12_000)
+    let data = version(next, n, pick(MODES))
+    let filters: { c?: string; n?: number; kind?: 'equals' } = {}
+    const make = () => {
+      const f = columnFilters()
+      const t = createTable({ data, rowKey: 'id', features: [f], onDiagnostic() {} })
+      if (filters.kind) t.setColumnFilter('c', { type: 'equals', value: filters.c as string })
+      else if (filters.c !== undefined)
+        t.setColumnFilter('c', { type: 'contains', value: filters.c })
+      if (filters.n !== undefined)
+        t.setColumnFilter('n', { type: 'range', value: { max: filters.n } })
+      return { f, t }
+    }
+    let { f, t } = make()
+    const shapes = new Set<string>()
+    let checks = 0
+    for (let k = 0; k < steps; k++) {
+      const op = next()
+      if (op < 0.4) {
+        filters = { ...filters, c: pick(NEEDLES) }
+        delete filters.kind
+        t.setColumnFilter('c', { type: 'contains', value: filters.c as string })
+      } else if (op < 0.47) {
+        delete filters.c
+        delete filters.kind
+        t.setColumnFilter('c', undefined as never)
+      } else if (op < 0.53) {
+        filters = { ...filters, c: '' }
+        delete filters.kind
+        t.setColumnFilter('c', { type: 'contains', value: '' })
+      } else if (op < 0.58) {
+        filters = { ...filters, c: pick(POOL), kind: 'equals' }
+        t.setColumnFilter('c', { type: 'equals', value: filters.c as string })
+      } else if (op < 0.7) {
+        if (next() < 0.3) {
+          delete filters.n
+          t.setColumnFilter('n', undefined as never)
+        } else {
+          filters = { ...filters, n: Math.floor(next() * 100) }
+          t.setColumnFilter('n', { type: 'range', value: { max: filters.n as number } })
+        }
+      } else if (op < 0.8) {
+        // A new version in another shape.
+        data = version(next, n, pick(MODES))
+        t.setOptions({ data })
+      } else if (op < 0.9) {
+        // Rows mutated in place, passed in a new array.
+        for (let j = 0; j < 20; j++) {
+          const row = data[Math.floor(next() * n)] as R
+          row.c = next() < 0.5 ? `${pick(POOL)} ${Math.floor(next() * 50)} x` : pick(POOL)
+        }
+        data = data.slice()
+        t.setOptions({ data })
+      } else if (op < 0.94) {
+        t.destroy()
+        ;({ f, t } = make())
+      }
+      const expected = data
+        .filter(
+          (r) =>
+            (filters.c === undefined ||
+              filters.c === '' ||
+              (filters.kind
+                ? Array.isArray(r.c)
+                  ? r.c.includes(filters.c)
+                  : r.c === filters.c
+                : matches(r.c, filters.c))) &&
+            (filters.n === undefined || r.n <= filters.n),
+        )
+        .map((r) => r.id)
+      expect(ids(t)).toEqual(expected)
+      // Against a cold table too (the same code without history).
+      if (k % 7 === 0) {
+        const cold = make()
+        expect(ids(cold.t)).toEqual(expected)
+        cold.t.destroy()
+      }
+      checks++
+      for (const h of ((f as Releasable)[PROBE] as () => { held: Shape[] })().held) {
+        if (h) shapes.add(h.ids ? 'ids' : h.to === 0 ? 'rows' : h.to ? 'making' : 'waiting')
+      }
+      await wait(next)
+    }
+    t.destroy()
+    return { checks, shapes }
+  }
+
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    it(`fake timers, a step of 8,192 rows per slice, seed ${seed}: as specified and as a cold table`, async () => {
+      fastClock()
+      const { checks, shapes } = await run(seed, 120, async (next) => {
+        const x = next()
+        // Nothing, one frame, the wait, one slice more, or all of it.
+        if (x < 0.3) return
+        if (x < 0.45) await turn(16)
+        else if (x < 0.7) await turn(IDLE_MS)
+        else if (x < 0.9) await turn(IDLE_MS + 1)
+        else await settle()
+      })
+      expect(checks).toBe(120)
+      // Every state was checked: ids, a string per row for good, waiting for and making ids.
+      expect([...shapes].sort()).toEqual(['ids', 'making', 'rows', 'waiting'])
+    })
+  }
+
+  it('real timers, seeds 7 to 9: as specified and as a cold table', async () => {
+    vi.useRealTimers()
+    const met = new Set<string>()
+    for (const seed of [7, 8, 9]) {
+      const { checks, shapes } = await run(seed, 60, async (next) => {
+        const x = next()
+        if (x < 0.4) return
+        await new Promise((r) => setTimeout(r, x < 0.7 ? 0 : x < 0.9 ? IDLE_MS : 2 * IDLE_MS + 8))
+      })
+      expect(checks).toBe(60)
+      for (const shape of shapes) met.add(shape)
+    }
+    expect([...met].sort()).toEqual(['ids', 'making', 'rows', 'waiting'])
+  })
+})

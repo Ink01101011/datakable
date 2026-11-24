@@ -8,7 +8,7 @@ import type { RowModelContext } from '../../feature/types'
 import { CellFailures } from '../../intercept/cell-batch'
 import { errorName } from '../../intercept/classify'
 import { boundaryDiagnostics } from '../../intercept/codes'
-import { PROBE, RELEASE, type Releasable } from '../../pipeline/release'
+import { IDLE, type Idler, PROBE, RELEASE, type Releasable } from '../../pipeline/release'
 import type { ColumnValues } from '../../pipeline/types'
 import { type DataMode, modeOption } from '../../source/mode'
 import { columnFiltersDiagnostics } from './codes'
@@ -173,6 +173,8 @@ function filterRows(
   ctx: RowModelContext,
   /** Gets what the filters of the run keep (`Compiled.keep`: the folded cells of `contains`). */
   used: unknown[],
+  /** Whether the feature still holds `keep` (after this run: one of its `used`). */
+  holds: (keep: unknown) => boolean,
 ): Uint32Array {
   if (!state || typeof state !== 'object') return indices
   let out: Uint32Array | undefined
@@ -193,7 +195,10 @@ function filterRows(
       continue
     }
     const c = compile(filter, values)
-    used.push((c as { keep?: unknown }).keep)
+    const { keep, later } = c as Extract<Compiled, { kind: 'test' }>
+    used.push(keep)
+    // `contains`, a string per row: its ids are made between runs, while a filter uses them.
+    if (later) (ctx as Idler)[IDLE]?.(keep as object, () => later(() => holds(keep)))
     if (c.kind === 'off') continue
     const index = columnIndex(ctx.columns, id)
     if (c.kind === 'bad') {
@@ -295,7 +300,7 @@ export const columnFilters = (opts: ColumnFiltersOptions = {}) => {
     },
     rowModel: (indices, state, ctx) => {
       const used: unknown[] = []
-      const out = filterRows(indices, state, ctx, used)
+      const out = filterRows(indices, state, ctx, used, (keep) => held.includes(keep))
       held = used
       return out
     },

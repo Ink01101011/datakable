@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { PROBE, type Releasable } from '../../pipeline/release'
 import { createTable } from '../../table/create-table'
 import { columnFilters } from './index'
 
@@ -13,11 +14,17 @@ import { columnFilters } from './index'
 // task that made it, so every reading here is taken in a later task than the scenario (`kept`
 // waits for a timer; it read in the same task before). In a browser the two are always apart: a
 // filter is set in one event and cleared in another.
+//
+// R5: a column that is not of few texts answers its first keystroke from a string per row and
+// gets its ids as background work of the table, in the browser. This file runs in a browser
+// phase (`document`), and a reading waits for that work to end (`made`): it is what the table
+// keeps once it has settled.
 type Mem = { heapUsed: number; arrayBuffers: number }
 const { process, gc } = globalThis as unknown as {
   process: { memoryUsage(): Mem }
   gc?: () => void
 }
+;(globalThis as { document?: unknown }).document = {}
 if (typeof gc !== 'function') throw new Error('contains.gc.test.ts needs --expose-gc (core-memory)')
 
 /** JS heap + typed-array backing stores, after GCs until the array buffers stop changing. */
@@ -49,16 +56,33 @@ function rows(d: number): R[] {
   return Array.from({ length: N }, (_, i) => ({ id: i, c: texts[(i * 7919) % d] as string }))
 }
 
-const table = (data: R[]) =>
-  createTable({
+const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+/** The folded cells a feature holds: with ids, or a string per row for good (`to: 0`). */
+type Held = { ids?: unknown; to?: unknown } | undefined
+const filters = new WeakMap<object, Releasable>()
+
+const table = (data: R[]) => {
+  const f = columnFilters()
+  const t = createTable({
     data,
     rowKey: 'id',
     columns: [{ key: 'id' }, { key: 'c' }],
-    features: [columnFilters()],
+    features: [f],
     onDiagnostic() {},
   })
+  filters.set(t, f as Releasable)
+  return t
+}
 
-const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+/** Waits until the ids of the table's `contains` columns are made, or given up (R5). */
+async function made(t: object): Promise<void> {
+  const held = () => ((filters.get(t) as Releasable)[PROBE] as () => { held: Held[] })().held
+  for (let turns = 0; held().some((h) => h && !h.ids && h.to !== 0); turns++) {
+    if (turns > 2_000) throw new Error('the ids were not made')
+    await nextTask()
+  }
+}
 
 /**
  * MB kept by a table of `data` after `act` (the table alive), with the table's hits and the
@@ -69,20 +93,24 @@ const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 async function kept(
   data: R[],
   warm: R[],
-  act: (t: ReturnType<typeof table>) => void,
+  act: (t: ReturnType<typeof table>) => void | Promise<void>,
 ): Promise<{ mb: number; hits: number; t: ReturnType<typeof table> }> {
   for (let k = 0; k < 2; k++) {
     const t = table(warm)
     t.getRowModel()
-    act(t)
+    await act(t)
     t.getRowModel()
+    // R5: its background work has run too, and none is left (a job keeps its table's data).
+    await made(t)
+    t.destroy()
   }
   await nextTask()
   const before = used()
   const t = table(data)
   t.getRowModel()
-  act(t)
+  await act(t)
   const hits = t.getRowModel().filteredCount
+  await made(t)
   await nextTask()
   const mb = (used() - before) / MB
   expect(t.getData()).toBe(data)
@@ -137,6 +165,8 @@ describe('contains memory at 100k rows (R2 N4, N5)', () => {
     // distinct column - 1.5"). Half of the rows distinct is now a column of mostly distinct
     // texts: with ids its first keystroke took 15.4 ms against 9.9 with a string per row, as
     // before 2.3.0 (owner rule: speed is not traded for memory), so it keeps one per row again.
+    // R5: the ids are made after the first keystroke, up to half of the rows distinct (beyond,
+    // a later keystroke over ids is no faster than over a string per row).
     expect(mb[50_000] as number).toBeGreaterThan((mb[25_000] as number) + 1.5)
   })
 
@@ -191,17 +221,22 @@ describe('contains memory at 100k rows (R2 N4, N5)', () => {
     // Twice: the first reading of a file carries 0.38 MB that a later one does not.
     await kept(data, rows(5_000), equalsCleared)
     const base = await kept(data, rows(5_000), equalsCleared)
-    const cleared = await kept(data, rows(5_000), (t) => {
+    // R5: each once the ids are made (a filter emptied before that lets go of its strings per
+    // row, as the next test has it).
+    const cleared = await kept(data, rows(5_000), async (t) => {
       set(t, on)
+      await made(t)
       set(t, undefined)
     })
-    const replaced = await kept(data, rows(5_000), (t) => {
+    const replaced = await kept(data, rows(5_000), async (t) => {
       set(t, on)
+      await made(t)
       set(t, { type: 'equals', value: 'City 1 XyXyXyXyXy' })
       set(t, undefined)
     })
-    const emptied = await kept(data, rows(5_000), (t) => {
+    const emptied = await kept(data, rows(5_000), async (t) => {
       set(t, on)
+      await made(t)
       set(t, { type: 'contains', value: '' })
     })
     console.info(
@@ -305,6 +340,8 @@ describe('contains memory at 100k rows (R2 N4, N5)', () => {
           t.setOptions({ data: rows })
         }
         const got = ids(t)
+        // R5: now and then the background work has time to give `c` or `d` its ids.
+        if (next() < 0.25) await new Promise((resolve) => setTimeout(resolve, 40))
         if (next() < 0.5) {
           await nextTask()
           gc?.()

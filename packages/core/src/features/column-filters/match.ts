@@ -31,6 +31,11 @@ export type Compiled =
       /** `contains`, also when off: what the feature holds until its next run (folded cells). */
       readonly keep?: unknown
       /**
+       * `contains`: background work for the table to start after the run ({@link toIds}), while
+       * `live()` says that a filter still holds `keep`.
+       */
+      readonly later?: (live: () => boolean) => Iterator<unknown, unknown, undefined>
+      /**
        * `contains`: filters `rows[0..n)` into `out` itself and returns the count. A cell that is
        * not a string goes to `other` (true: it matches).
        */
@@ -75,23 +80,33 @@ export const fold = (s: string) => {
   return MARKS.test(l) ? l.normalize('NFC') : l
 }
 
+type Ids = Uint8Array | Uint16Array | Uint32Array
+
 /**
  * The folded cells of one column (`contains`), in one of two shapes:
- * - `ids` set, a column whose texts repeat ({@link sample}): `ids[r]` is the id of row `r`'s text
- *   (0: not folded yet; 1, 2 or 4 bytes per row by their number) and `texts[id]` its folded
- *   string, one per distinct text. A keystroke matches each distinct text once and reads its
- *   id per row (0.4-0.6 ms at 100k rows of six cities; a string per row took 1.0-1.8 ms and
- *   0.8 MB of pointers);
- * - `ids` undefined, a column of mostly distinct texts: `texts[r]` is row `r`'s folded string.
- *   The rows of the text the sample read most often (a placeholder such as "N/A" in a column
- *   of e-mail addresses) share one string, set when the column is first filtered: at 100k rows,
- *   half of them "N/A", 4.26 MB instead of 5.41, with no lookup (the first keystroke 5.6 ms;
- *   8.1 in 2.2.0).
+ * - `ids` set: `ids[r]` is the id of row `r`'s text (0: not folded yet; 1, 2 or 4 bytes per row
+ *   by their number) and `texts[id]` its folded string, one per distinct text. A keystroke
+ *   matches each distinct text once and reads its id per row;
+ * - `ids` undefined: `texts[r]` is row `r`'s folded string.
+ *
+ * A column of few texts gets ids at once ({@link sample}). Any other column answers with a
+ * string per row first, which is what a keystroke over cells not folded yet does fastest, and
+ * gets its ids from those strings afterwards, between keystrokes ({@link toIds}).
  */
 interface Folds {
-  ids?: Uint8Array | Uint16Array | Uint32Array
-  readonly texts: (string | undefined)[]
+  ids?: Ids
+  texts: (string | undefined)[]
+  /**
+   * A string per row: the ids in the making ({@link toIds}: `f`, with the ids of the texts met
+   * so far in `seen`, up to row `r`), `0` when the column keeps its strings (too many distinct
+   * texts for ids to pay).
+   */
+  to?: { f: Folds; seen: Map<string, number>; r: number } | 0 | undefined
 }
+
+/** One byte per row up to 255 texts, two up to 65,535. */
+const wide = (ids: Ids, id: number): Ids =>
+  id === 256 ? new Uint16Array(ids) : id === 65_536 ? new Uint32Array(ids) : ids
 
 /**
  * Folded cells per column-values array: the column cache returns the same array for the same data
@@ -142,37 +157,26 @@ function equals(fv: unknown): Compiled {
 /** Cells {@link sample} reads. */
 const SAMPLE = 1024
 
+/** A column gets ids at once when {@link sample} reads at most this many texts. */
+const FEW = 64
+
 /**
- * Ids are for a column expected to hold at most this share of its rows as distinct texts
- * ({@link sample}). Measured on columns drawn at random from d texts, 60 columns each: at 100k
- * rows all of them get ids up to d = 20,000, 98 % at 30,000, 87 % at 40,000, 57 % at 50,000
- * (43 % of the rows distinct), 22 % at 65,000 (51 %) and none at 100,000 (63 %); at 1M rows all
- * of them up to 65,000 and 97 % at 100,000 (10 %).
+ * Ids are made ({@link toIds}) while a column's distinct texts are at most this share of its
+ * rows.
  */
-const FEW = 0.45
+const MOST = 0.5
 
 /**
  * Reads {@link SAMPLE} cells of `values` at pseudo-random rows (MINSTD, a fixed seed: evenly or
  * golden-ratio spaced rows step in phase with a periodic column and see no repeat; a text read
- * again at the row it was first read at is no repeat). Returns `true` when the texts repeat
- * enough to give them ids ({@link Folds}), else the text read most often if one was read twice.
- *
- * The ids pass looks every cell up in a Map and adds each distinct text to it. On a column of
- * mostly distinct texts that doubled the first keystroke (R4 P2: 100k rows, 1 % of them one
- * text, 18.1 ms against 10.1 with a string per row; half of them one text, 10.2 against 8.2).
- * So the distinct texts of the whole column are estimated first. The cells whose text the
- * sample read once stand for the rows of rare texts; the texts it read exactly twice tell how
- * many rare texts there are, as in Chao's estimator: about `once² / (2 * twice)`, each rare row
- * holding one of them at random. No text read twice means that the rare ones are all
- * different: 1 % or 50 % of the rows holding one text is read as 99 % or 50 % distinct. Ids
- * when the estimate is at most {@link FEW} of the rows.
+ * again at the row it was first read at is no repeat). Returns `true` for a column of few texts
+ * (at most {@link FEW} read), else the text read most often if one was read twice.
  */
 function sample(values: ColumnValues): string | true | undefined {
   const n = values.length
   /** Per text: the row it was read at (once), or minus the number of rows (-2, -3, ...). */
   const at = new Map<string, number>()
   let x = 1
-  let cells = 0
   let top: string | undefined
   let most = 0
   for (let i = 0; i < SAMPLE; i++) {
@@ -182,7 +186,6 @@ function sample(values: ColumnValues): string | true | undefined {
     if (typeof v === 'string') {
       const p = at.get(v)
       if (p !== r) {
-        cells++
         const c = p === undefined ? r : p < 0 ? p - 1 : -2
         at.set(v, c)
         if (c < most) {
@@ -192,17 +195,95 @@ function sample(values: ColumnValues): string | true | undefined {
       }
     }
   }
-  let once = 0
-  let twice = 0
-  for (const c of at.values()) {
-    if (c >= 0) once++
-    else if (c > -3) twice++
+  return at.size > FEW ? top : true
+}
+
+/** Rows that {@link toIds} gives their ids between two looks at the clock. */
+const STEP = 8192
+
+/**
+ * The run of a `contains` filter over a column with ids ({@link Folds}): `seen` maps the cell
+ * texts that this run (or, for {@link toIds}, this job) has given an id; `pre` are strings
+ * already folded per row, to take instead of folding again.
+ */
+const byIds =
+  (
+    f: Folds,
+    values: ColumnValues,
+    needle: string,
+    seen: Map<string, number>,
+    pre?: (string | undefined)[],
+  ): NonNullable<Extract<Compiled, { kind: 'test' }>['run']> =>
+  (rows, n, out, other) => {
+    const texts = f.texts
+    let ids = f.ids as Ids
+    /** Per id, this needle: 1 no match, 2 match (0: not tested yet). */
+    const hit = new Uint8Array(values.length + 1)
+    let k = 0
+    for (let i = 0; i < n; i++) {
+      const r = rows[i] as number
+      let id = ids[r] as number
+      if (!id) {
+        const v = values[r]
+        if (typeof v !== 'string') {
+          if (other(v, r)) out[k++] = r
+          continue
+        }
+        // (A Map key becomes an internalized string in V8: the cell text, never a folded one,
+        // on which `includes` then took twice as long until the next collection.)
+        id = seen.get(v) as number
+        if (!id) {
+          id = texts.push(pre?.[r] ?? fold(v)) - 1
+          seen.set(v, id)
+          f.ids = ids = wide(ids, id)
+        }
+        ids[r] = id
+      }
+      // Each distinct text is matched once per run.
+      let h = hit[id] as number
+      if (!h) hit[id] = h = (texts[id] as string).includes(needle) ? 2 : 1
+      if (h > 1) out[k++] = r
+    }
+    return k
   }
-  // The rows of rare texts, and how many texts they hold.
-  const rare = (n * once) / cells
-  const pool = (once * once) / (2 * twice)
-  // (No rare text, or no string at all: NaN, which is not above the limit, and ids.)
-  return (twice ? pool * (1 - Math.exp(-rare / pool)) : rare) > FEW * n ? top : true
+
+const never = () => false
+
+/**
+ * The job that gives a column of one folded string per row its ids, in slices between keystrokes
+ * (R5: made within the first keystroke, a lookup per row cost that keystroke up to 18 ms where a
+ * string per row takes 7 to 9). It is the run of a column with ids ({@link byIds}) over
+ * {@link STEP} rows at a time, with the needle of the keystroke that asked: the loop that the
+ * next keystroke runs is then compiled when it arrives (run for the first time by that
+ * keystroke, it took 1.8 ms instead of 0.8). It takes the strings already folded and folds a
+ * text only if no run has met it. A keystroke that arrives first is answered from the strings,
+ * which stay complete until the ids replace them. Past {@link MOST} distinct texts the column
+ * keeps its strings. `live`: whether a filter still uses `f` (asked per step).
+ */
+export function* toIds(
+  f: Folds,
+  values: ColumnValues,
+  needle: string,
+  live: () => boolean,
+): Generator<undefined, void, undefined> {
+  const n = values.length
+  f.to ??= { f: { ids: new Uint8Array(n), texts: [undefined] }, seen: new Map(), r: 0 }
+  const to = f.to
+  if (!to) return
+  const run = byIds(to.f, values, needle, to.seen, f.texts)
+  const rows = new Uint32Array(STEP)
+  while (f.to === to && live()) {
+    const m = Math.min(STEP, n - to.r)
+    for (let i = 0; i < m; i++) rows[i] = to.r++
+    run(rows, m, rows, never)
+    if (to.f.texts.length > MOST * n) f.to = 0
+    else if (to.r === n) {
+      f.ids = to.f.ids as Ids
+      f.texts = to.f.texts
+      f.to = undefined
+    }
+    yield
+  }
 }
 
 function contains(fv: unknown, values: ColumnValues): Compiled {
@@ -218,10 +299,11 @@ function contains(fv: unknown, values: ColumnValues): Compiled {
         ? { ids: new Uint8Array(values.length), texts: [undefined] }
         : { texts: new Array<string | undefined>(values.length) }
     // The rows of the most frequent text share its folded string (the loop below is as it was).
+    // No text read twice: a column of distinct texts, which keeps its strings.
     if (top && top !== true) {
       const low = fold(top)
       for (let r = 0; r < values.length; r++) if (values[r] === top) f.texts[r] = low
-    }
+    } else if (!top) f.to = 0
     folded.set(values, new WeakRef(f))
   }
   const texts = f.texts
@@ -229,44 +311,13 @@ function contains(fv: unknown, values: ColumnValues): Compiled {
     kind: 'test',
     expected: 'string',
     keep: f,
+    ...(f.ids || f.to === 0 ? undefined : { later: (live) => toIds(f, values, needle, live) }),
     // A whole cell that is not a string, or an element of an array cell.
     test: (e) => (typeof e !== 'string' ? BAD : fold(e).includes(needle) ? MATCH : NO),
     // Two loops, each small: V8 compiles a small hot loop within a keystroke or two (the two
     // in one took five keystrokes to reach its optimizing compiler, at 1.3 ms instead of 1.0).
     run: f.ids
-      ? (rows, n, out, other) => {
-          let ids = f.ids as Uint8Array | Uint16Array | Uint32Array
-          /** Per id, this needle: 1 no match, 2 match (0: not tested yet). */
-          const hit = new Uint8Array(values.length + 1)
-          /** Cell text → its id, for the rows this run folds. */
-          const seen = new Map<string, number>()
-          let k = 0
-          for (let i = 0; i < n; i++) {
-            const r = rows[i] as number
-            let id = ids[r] as number
-            if (!id) {
-              const v = values[r]
-              if (typeof v !== 'string') {
-                if (other(v, r)) out[k++] = r
-                continue
-              }
-              id = seen.get(v) as number
-              if (!id) {
-                id = texts.push(fold(v)) - 1
-                seen.set(v, id)
-                // One byte per row up to 255 texts, two up to 65,535.
-                if (id === 256) f.ids = ids = new Uint16Array(ids)
-                if (id === 65_536) f.ids = ids = new Uint32Array(ids)
-              }
-              ids[r] = id
-            }
-            // Each distinct text is matched once per run.
-            let h = hit[id] as number
-            if (!h) hit[id] = h = (texts[id] as string).includes(needle) ? 2 : 1
-            if (h > 1) out[k++] = r
-          }
-          return k
-        }
+      ? byIds(f, values, needle, new Map())
       : (rows, n, out, other) => {
           let k = 0
           for (let i = 0; i < n; i++) {

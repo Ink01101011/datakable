@@ -12,3 +12,14 @@ export interface Releasable {
   [RELEASE]?: () => void
   [PROBE]?: () => Record<string, unknown>
 }
+
+/**
+ * Internal, not exported: `ctx[IDLE](key, job)` in a `rowModel` starts `job` as background work
+ * of the table ({@link Slicer.idle}): its result changes no row model, only what a later run
+ * costs. Absent outside a table run, and nothing is started during SSR.
+ */
+export const IDLE = /* @__PURE__ */ Symbol()
+
+export interface Idler {
+  [IDLE]?: (key: object, job: () => Iterator<unknown, unknown, undefined>) => void
+}

@@ -10,11 +10,27 @@ import { columnFilters } from './index'
 // R3 (2.3.0): a column whose texts repeat keeps an id per row (1, 2 or 4 bytes by the number of
 // distinct texts) into its distinct folded strings, instead of a pointer per row; a keystroke
 // matches each distinct string once. A column of mostly distinct texts keeps one string per row
-// as before (R4 P2: from about 45 % of the rows distinct, by an estimate from 1,024 cells).
+// as before.
+//
+// R5 (2.3.0): only a column of few texts (at most 64 among 1,024 sampled cells) gets its ids
+// within its first keystroke. Any other column answers that keystroke from one folded string per
+// row and gets its ids afterwards, in the browser, as background work (contains-ids.test.ts);
+// past half of its rows distinct it keeps its strings. The tests below that pinned ids within
+// the first keystroke for columns of 255 to 70,000 texts now pin either that path on a column
+// the sample reads as few texts, or the ids once the background work has ended (`browser()`).
 
 afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
+
+/** A browser phase (`document`) with fake timers: the ids of a column are made in `settle()`. */
+const browser = () => {
+  vi.stubGlobal('document', {})
+  vi.useFakeTimers()
+}
+const settle = () => vi.advanceTimersByTimeAsync(60_000)
 
 /** A seeded PRNG (mulberry32): the runs are reproducible. */
 function rng(seed: number) {
@@ -42,6 +58,26 @@ const ids = (t: { getRowModel(): { rows: readonly { original: unknown }[] } }) =
 
 const table = (data: R[]) =>
   createTable({ data, rowKey: 'id', features: [columnFilters()], onDiagnostic() {} })
+
+type Shape = { ids: unknown; texts: unknown[] }
+/** A table and the folded cells that its filters hold. */
+const probed = (data: (R & { n?: number })[]) => {
+  const f = columnFilters()
+  const t = createTable({ data, rowKey: 'id', features: [f], onDiagnostic() {} })
+  const held = (): Shape[] =>
+    ((f as Releasable)[PROBE] as () => { held: Shape[] })().held.filter(Boolean)
+  return { t, held }
+}
+/** The rows the sample reads (match.ts `sample`: MINSTD from 1, 1,024 draws). */
+const sampled = (n: number) => {
+  const rows = new Set<number>()
+  let x = 1
+  for (let i = 0; i < 1024; i++) {
+    x = (x * 48_271) % 2_147_483_647
+    rows.add(x % n)
+  }
+  return rows
+}
 
 /** A diagnostic code, as its docs link lower-cases it. */
 const CODE = /^DK_[A-Z0-9_]+$/
@@ -223,20 +259,32 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
   const spread = (rows: number, d: number): R[] =>
     Array.from({ length: rows }, (_, i) => ({ id: i, c: `City ${(i * 7919) % d} Xy` }))
 
+  // R5: these columns had their ids, and one fold per text, within the first keystroke; that
+  // keystroke now folds a string per row (a lookup per row made it slower than in 2.2.0) and
+  // the strings are shared once the ids are made: the same strings kept, no text folded twice.
   for (const d of [1_024, 1_025, 5_000]) {
-    it(`${d.toLocaleString('en')} distinct texts over 20,000 rows: one fold per text`, () => {
+    it(`${d.toLocaleString('en')} distinct texts over 20,000 rows: one folded string per text once the ids are made`, async () => {
+      browser()
       const data = spread(20_000, d)
       const want = data.filter((r) => matches(r.c, 'y 1')).map((r) => r.id)
-      const t = table(data)
+      const { t, held } = probed(data)
       const count = countFolds()
       t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
       const got = ids(t)
-      expect(count.calls).toBe(d + 1)
+      const first = count.calls
+      await settle()
+      const all = count.calls
+      expect(first).toBeLessThanOrEqual(20_000 + 2)
+      expect(all).toBe(first)
+      expect(held()[0]?.ids).toBeInstanceOf(Uint16Array)
+      expect(held()[0]?.texts).toHaveLength(d + 1)
+      expect(new Set(held()[0]?.texts).size).toBe(d + 1)
       expect(got).toEqual(want)
     })
   }
 
-  it('20,000 texts over 60,000 rows in a random order: one fold per text (was 16,384 shared)', () => {
+  it('20,000 texts over 60,000 rows in a random order: one folded string per text once the ids are made (was 16,384 shared)', async () => {
+    browser()
     // 3 rows per text on average, seeded.
     const next = rng(4)
     const data = Array.from({ length: 60_000 }, (_, i) => ({
@@ -245,18 +293,32 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
     }))
     const want = data.filter((r) => matches(r.c, 'ty 19')).map((r) => r.id)
     const distinct = new Set(data.map((r) => r.c)).size
-    const t = table(data)
+    const { t, held } = probed(data)
     const count = countFolds()
     t.setColumnFilter('c', { type: 'contains', value: 'ty 19' })
     const got = ids(t)
+    const first = count.calls
+    await settle()
+    const all = count.calls
     expect(distinct).toBeGreaterThan(16_384)
-    expect(count.calls).toBe(distinct + 1)
+    // R5: a string per row first (it was one fold per text, with a lookup per row).
+    expect(first).toBeLessThanOrEqual(60_000 + 2)
+    expect(all).toBe(first)
+    expect(held()[0]?.texts).toHaveLength(distinct + 1)
+    expect(new Set(held()[0]?.texts).size).toBe(distinct + 1)
     expect(got).toEqual(want)
   })
 
   it('ids from one byte to two at the 256th text, in the middle of a run: matches unchanged', () => {
     for (const d of [255, 256, 257, 300]) {
-      const data = spread(12_000, d)
+      // R5: one row in 40 holds one of `d - 1` texts, the others one text: the sample reads
+      // about 27 texts, so the ids are still made within the first keystroke (`spread(12_000,
+      // d)`, as this test had it, now gets them afterwards: contains-ids.test.ts).
+      const data = Array.from({ length: 12_000 }, (_, i) => ({
+        id: i,
+        c: i % 40 ? 'Same City Xy' : `City ${(i / 40) % (d - 1)} Xy`,
+      }))
+      expect(new Set(data.map((r) => r.c)).size).toBe(d)
       const needles = ['y 1', 'city 25', 'xy', 'zz']
       const want = needles.map((q) => data.filter((r) => matches(r.c, q)).map((r) => r.id))
       const t = table(data)
@@ -270,7 +332,8 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
     }
   })
 
-  it('more than 65,535 texts in a repeating column: ids of four bytes, still one fold per text', () => {
+  it('more than 65,535 texts in a repeating column: ids of four bytes, still one fold per text', async () => {
+    browser()
     // Two rows in three hold one text (the sample reads a third of the rows as distinct), the
     // others 70,000 distinct ones. R4 P2: with half the rows distinct, as this test had it, the
     // column now keeps a string per row (the 50 % case of the P2 tests below).
@@ -280,11 +343,18 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
     }))
     const needles = ['l1', 'l13', 'same', 'E T', '@example', 'zz']
     const want = needles.map((q) => data.filter((r) => matches(r.c, q)).map((r) => r.id))
-    const t = table(data)
+    const { t, held } = probed(data)
     const count = countFolds()
     t.setColumnFilter('c', { type: 'contains', value: 'l1' })
     expect(ids(t)).toEqual(want[0])
+    // (The rows of 'Same Text' share its fold in the string per row of the first keystroke.)
     expect(count.calls).toBe(70_001 + 1)
+    // R5: the ids are made afterwards, of the strings already folded.
+    await settle()
+    expect(count.calls).toBe(70_001 + 1)
+    const made = held()[0]
+    expect(made?.ids).toBeInstanceOf(Uint32Array)
+    expect(made?.texts).toHaveLength(70_001 + 1)
     // The next keystrokes (the first one again too) read the ids: the needle is folded, no cell.
     count.calls = 0
     needles.forEach((q, k) => {
@@ -296,14 +366,19 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
 
   it('the id widths, each crossed in the middle of a run: 255 / 256 and 65,535 / 65,536 texts', () => {
     for (const d of [65_534, 65_535, 65_536, 65_537]) {
-      // Three rows in four one text, the rest `d - 1` texts twice over: the 256th and the
-      // 65,536th text arrive in the middle of the first run. R4 P2: it was every other row; a
-      // sample of 1,024 cells rarely reads one of 65,535 texts twice, so that half of the rows
-      // now counts as distinct texts and the column would keep a string per row.
-      const data = Array.from({ length: 8 * (d - 1) }, (_, i) => ({
+      // One text in every row the sample reads, the other rows `d - 1` texts twice over: the
+      // 256th and the 65,536th text arrive in the middle of the first run. R5: the ids are
+      // made within the first keystroke only for a column the sample reads as few texts (it
+      // was three rows in four one text, which now gets them afterwards; those widths are
+      // crossed there too, contains-ids.test.ts).
+      const n = 2 * (d - 1) + 1_024
+      const read = sampled(n)
+      let j = 0
+      const data = Array.from({ length: n }, (_, i) => ({
         id: i,
-        c: i % 4 === 1 ? `City ${(i >> 2) % (d - 1)} Xy` : 'Same City Xy',
+        c: read.has(i) ? 'Same City Xy' : `City ${j++ % (d - 1)} Xy`,
       }))
+      expect(new Set(data.map((r) => r.c)).size).toBe(d)
       const needles = ['y 1', 'city 6553', 'xy', 'zz']
       const want = needles.map((q) => data.filter((r) => matches(r.c, q)).map((r) => r.id))
       const t = table(data)
@@ -322,7 +397,9 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
     const data: Q[] = Array.from({ length: 12_000 }, (_, i) => ({
       id: i,
       n: i % 10,
-      c: i % 97 === 0 ? null : i % 89 === 0 ? 5 : `City ${(i * 7919) % 400} Xy`,
+      // (R5: 40 texts, a column that gets its ids within the first keystroke; it was 400,
+      // which now gets them afterwards, hidden rows included: contains-ids.test.ts.)
+      c: i % 97 === 0 ? null : i % 89 === 0 ? 5 : `City ${(i * 7919) % 40} Xy`,
     }))
     const want = (q: string, max: number) =>
       data.filter((r) => r.n <= max && matches(r.c, q)).map((r) => r.id)
@@ -332,7 +409,7 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
     t.setColumnFilter('n', { type: 'range', value: { max: 2 } })
     t.setColumnFilter('c', { type: 'contains', value: 'y 3' })
     expect(ids(t)).toEqual(w[0])
-    expect(count.calls).toBeLessThanOrEqual(400 + 1)
+    expect(count.calls).toBeLessThanOrEqual(40 + 1)
     t.setColumnFilter('n', { type: 'range', value: { max: 7 } })
     expect(ids(t)).toEqual(w[1])
     t.setColumnFilter('c', { type: 'contains', value: 'y 39' })
@@ -341,7 +418,7 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
     expect(ids(t)).toEqual(w[3])
     // A run gives ids to the texts of the rows it meets for the first time: at most one fold per
     // text per run (plus each needle), never one per row.
-    expect(count.calls).toBeLessThanOrEqual(3 * 400 + 4)
+    expect(count.calls).toBeLessThanOrEqual(3 * 40 + 4)
   })
 
   it('a column of distinct texts (no repeats among the sampled cells) folds each row once', () => {
@@ -366,25 +443,7 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
 // of how many texts are distinct, made once per data array; in a column that keeps a string per
 // row, the rows of the text the sample read most often share one string.
 describe('contains: the shape follows how many texts are distinct (R4 P2)', () => {
-  type Shape = { ids: unknown; texts: unknown[] }
-  const probe = (f: unknown) => (): Shape[] =>
-    ((f as Releasable)[PROBE] as () => { held: Shape[] })().held.filter(Boolean)
   type Q = { id: number; n: number; c: unknown }
-  const probed = (data: Q[]) => {
-    const f = columnFilters()
-    const t = createTable({ data, rowKey: 'id', features: [f], onDiagnostic() {} })
-    return { t, held: probe(f) }
-  }
-  /** The rows the sample reads (match.ts `sample`: MINSTD from 1, 1,024 draws). */
-  const sampled = (n: number) => {
-    const rows = new Set<number>()
-    let x = 1
-    for (let i = 0; i < 1024; i++) {
-      x = (x * 48_271) % 2_147_483_647
-      rows.add(x % n)
-    }
-    return rows
-  }
 
   for (const p of [0, 1, 2, 5, 20, 50]) {
     it(`${p} % of the rows one text, the others distinct: a string per row, no lookup per row`, () => {
@@ -417,7 +476,8 @@ describe('contains: the shape follows how many texts are distinct (R4 P2)', () =
     })
   }
 
-  it('three rows in four one text, and texts drawn from a third as many as the rows: ids', () => {
+  it('three rows in four one text, and texts drawn from a third as many as the rows: ids once they are made', async () => {
+    browser()
     const next = rng(11)
     for (const data of [
       Array.from({ length: 20_000 }, (_, i) => ({
@@ -437,8 +497,15 @@ describe('contains: the shape follows how many texts are distinct (R4 P2)', () =
       const count = countFolds()
       t.setColumnFilter('c', { type: 'contains', value: 'l1' })
       const got = ids(t)
-      expect(count.calls).toBe(distinct + 1)
+      const first = count.calls
+      await settle()
+      const all = count.calls
+      // R5: a string per row first (the rows of 'N/A' share one), then the ids, of the
+      // strings already folded. It was the ids at once, one fold per text.
+      expect(first).toBeLessThanOrEqual(data.length + 2)
+      expect(all).toBe(first)
       expect(held()[0]?.ids).toBeDefined()
+      expect(held()[0]?.texts).toHaveLength(distinct + 1)
       expect(got).toEqual(want)
       vi.restoreAllMocks()
     }
@@ -556,7 +623,10 @@ describe('contains: the shape follows how many texts are distinct (R4 P2)', () =
     expect(ids(t)).toEqual(want.get('l29'))
   })
 
-  it('randomised: data versions on both sides of the estimate, behind a filter that moves', () => {
+  it('randomised: data versions on both sides of the estimate, behind a filter that moves', async () => {
+    // R5: in the browser, where a column that repeats gets its ids as background work; that
+    // work ends after about every other step (it was the ids at once, by the estimate).
+    browser()
     const next = rng(4107)
     const pick = <X>(xs: readonly X[]) => xs[Math.floor(next() * xs.length)] as X
     const needles = ['l1', 'L12', 'same', 'E T', '@example', 'zz', 'ıl', 'MAIL9', '']
@@ -622,10 +692,11 @@ describe('contains: the shape follows how many texts are distinct (R4 P2)', () =
         for (const h of held()) {
           if (h.texts) shapes[h.ids ? 'ids' : 'perRow']++
         }
+        if (next() < 0.5) await settle()
       }
     }
     expect(checks).toBe(112)
-    // Both shapes were met (not a test of one alone); the runs are seeded: 50 and 23 checks.
+    // Both shapes were met (not a test of one alone); the runs are seeded.
     expect(shapes.ids).toBeGreaterThan(20)
     expect(shapes.perRow).toBeGreaterThan(20)
   })

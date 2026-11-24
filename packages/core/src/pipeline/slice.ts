@@ -17,6 +17,12 @@ export type SliceJob<R> = () => Iterator<unknown, R, undefined>
  */
 export const SLICE_MS = 8
 
+/**
+ * Background work ({@link Slicer.idle}) waits this long before its first slice: two frames at
+ * 60 Hz, so the slice does not run between the interaction that started it and its paint.
+ */
+export const IDLE_MS = 32
+
 export interface SlicerHost {
   readonly emit: Emit
   /** Slicing is allowed now: in the browser, after the table's first row model. */
@@ -35,6 +41,14 @@ export interface Slicer {
    * `undefined` until it has finished. A job that threw rethrows here, in the step that asks.
    */
   run<R>(key: object, job: SliceJob<R>, feature: string): R | undefined
+  /**
+   * Background work between pipeline runs (R5, 2.3.0): `job` starts after {@link IDLE_MS}, a
+   * slice per timer turn, unless one for `key` is running. No slice runs in the call, no row
+   * model waits for it and nothing is recomputed when it ends: the job changes what a later run
+   * costs, never its result. It stops when it returns or at {@link cancel}, not at {@link end}
+   * (a memoised step asks for nothing).
+   */
+  idle(key: object, job: SliceJob<unknown>, feature: string): void
   /** Starts a pipeline run: jobs that no step asks for until {@link end} are cancelled. */
   begin(): void
   end(): void
@@ -74,6 +88,8 @@ interface Task {
   readonly feature: string
   state: 'running' | 'done' | 'failed' | 'cancelled'
   value: unknown
+  /** Background work ({@link Slicer.idle}): {@link Slicer.end} leaves it running. */
+  readonly idle?: boolean
 }
 
 const now = (): number =>
@@ -147,6 +163,15 @@ export function createSlicer(host: SlicerHost): Slicer {
     host.done(task.trigger)
   }
 
+  /** {@link Slicer.idle}: plain timers (no `DK_ENV_FALLBACK`: nothing waits for this work). */
+  async function drift(task: Task) {
+    for (let ms = IDLE_MS; task.state === 'running'; ms = 0) {
+      await new Promise((resolve) => setTimeout(resolve, ms))
+      if (task.state === 'running') advance(task, now() + SLICE_MS)
+    }
+    running.delete(task)
+  }
+
   function result(task: Task): unknown {
     if (task.state === 'failed') throw task.value
     return task.state === 'done' ? task.value : undefined
@@ -177,6 +202,21 @@ export function createSlicer(host: SlicerHost): Slicer {
       }
       return result(task) as R | undefined
     },
+    idle(key, job, feature) {
+      if (tasks.get(key)?.state === 'running') return
+      const task: Task = {
+        key,
+        it: job(),
+        trigger: host.trigger(),
+        feature,
+        state: 'running',
+        value: undefined,
+        idle: true,
+      }
+      tasks.set(key, task)
+      running.add(task)
+      void drift(task)
+    },
     begin() {
       asked = new Set()
     },
@@ -187,7 +227,7 @@ export function createSlicer(host: SlicerHost): Slicer {
       for (const task of running) {
         // A job that ended (done or failed) and waits for its task (`drive`) keeps its result for
         // a later ask, as one that ended in time does.
-        if (keep.has(task) || task.state !== 'running') continue
+        if (keep.has(task) || task.state !== 'running' || task.idle) continue
         task.state = 'cancelled'
         task.it = undefined
         running.delete(task)

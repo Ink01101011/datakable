@@ -10,7 +10,8 @@ import { withSearchFn } from '../features/search/with-search-fn'
 import { sorting } from '../features/sorting/sorting'
 import { defineInterceptor } from '../intercept/define'
 import { createTable } from '../table/create-table'
-import { createSlicer, runJob, SLICE_MS } from './slice'
+import { IDLE, type Idler } from './release'
+import { createSlicer, IDLE_MS, runJob, SLICE_MS } from './slice'
 
 // Time-slicing (§9.1, §6.6). Slicing needs a browser phase (`document`, else the run is SSR and
 // synchronous) and a table that already has a row model. A fast clock (every reading +100 ms)
@@ -350,6 +351,175 @@ describe('ctx.slice: the runner contract (§9.1)', () => {
       }),
     ).toBe(42)
     expect(SLICE_MS).toBeLessThan(50)
+  })
+})
+
+// R5 (2.3.0): work that changes what a later run costs, never a result (the ids of a `contains`
+// filter), runs between pipeline runs. It starts no slice in the call that asks for it, waits
+// two frames, and recomputes nothing when it ends.
+type NodeProcess = Record<'on' | 'off', (event: string, listener: () => void) => void>
+
+describe('slicer.idle: background work between runs (R5)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  function idler() {
+    vi.useFakeTimers()
+    fastClock() // every slice ends at its first yield
+    const done = vi.fn()
+    const emit = vi.fn()
+    const slicer = createSlicer({ emit, enabled: () => true, trigger: () => 'api:test', done })
+    const steps = vi.fn()
+    const job = (n: number) =>
+      function* () {
+        for (let i = 0; i < n; i++) {
+          steps()
+          yield
+        }
+      }
+    return { slicer, done, emit, steps, job }
+  }
+  /** One timer turn (a fake timer set to 0 ms from a timer callback fires 1 ms later). */
+  const turn = (ms = 1) => vi.advanceTimersByTimeAsync(ms)
+
+  it('no slice in the call; the first after IDLE_MS, then one per timer turn', async () => {
+    const { slicer, done, emit, steps, job } = idler()
+    slicer.idle({}, job(3), 'f')
+    expect(steps).toHaveBeenCalledTimes(0)
+    await turn(IDLE_MS - 1)
+    expect(steps).toHaveBeenCalledTimes(0)
+    await turn()
+    expect(steps).toHaveBeenCalledTimes(1)
+    await turn()
+    expect(steps).toHaveBeenCalledTimes(2)
+    await turn()
+    expect(steps).toHaveBeenCalledTimes(3)
+    await turn(1_000)
+    expect(steps).toHaveBeenCalledTimes(3)
+    expect(vi.getTimerCount()).toBe(0)
+    // Nothing is recomputed, nothing is reported (no DK_ENV_FALLBACK without scheduler.yield).
+    expect(done).not.toHaveBeenCalled()
+    expect(emit).not.toHaveBeenCalled()
+    expect(IDLE_MS).toBeGreaterThanOrEqual(32)
+  })
+
+  it('one job per key while it runs; asked again after it ended, it starts again', async () => {
+    const { slicer, steps, job } = idler()
+    const key = {}
+    const starts = vi.fn()
+    const counted = () => {
+      starts()
+      return job(2)()
+    }
+    slicer.idle(key, counted, 'f')
+    slicer.idle(key, counted, 'f')
+    await turn(IDLE_MS)
+    slicer.idle(key, counted, 'f')
+    expect(starts).toHaveBeenCalledTimes(1)
+    await turn(1_000)
+    expect(steps).toHaveBeenCalledTimes(2)
+    slicer.idle(key, counted, 'f')
+    expect(starts).toHaveBeenCalledTimes(2)
+    await turn(1_000)
+    expect(steps).toHaveBeenCalledTimes(4)
+  })
+
+  it('a pipeline run that does not ask for it leaves it running; cancel() stops it', async () => {
+    const { slicer, steps, job } = idler()
+    slicer.idle({}, job(50), 'f')
+    await turn(IDLE_MS)
+    slicer.begin()
+    slicer.end()
+    await turn()
+    await turn()
+    expect(steps).toHaveBeenCalledTimes(3)
+    slicer.cancel()
+    await turn(1_000)
+    expect(steps).toHaveBeenCalledTimes(3)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('cancelled before its first slice: none runs', async () => {
+    const { slicer, steps, job } = idler()
+    slicer.idle({}, job(3), 'f')
+    slicer.cancel()
+    await turn(1_000)
+    expect(steps).not.toHaveBeenCalled()
+  })
+
+  it('a job that throws ends quietly: no rejection, no report', async () => {
+    const { slicer, done, emit } = idler()
+    const rejected = vi.fn()
+    const proc = (globalThis as unknown as { process: NodeProcess }).process
+    proc.on('unhandledRejection', rejected)
+    slicer.idle(
+      {},
+      function* () {
+        yield
+        throw new Error('job failed')
+      },
+      'f',
+    )
+    await turn(1_000)
+    vi.useRealTimers()
+    await new Promise((r) => setTimeout(r, 0))
+    proc.off('unhandledRejection', rejected)
+    expect(rejected).not.toHaveBeenCalled()
+    expect(done).not.toHaveBeenCalled()
+    expect(emit).not.toHaveBeenCalled()
+  })
+
+  /** A feature that asks for background work at each run of its step. */
+  function background(steps: () => void) {
+    const key = {}
+    return defineFeature({
+      name: 'bg',
+      stage: 'filter',
+      initialState: () => ({ n: 0 }),
+      createApi: (ctx) => ({ bump: () => ctx.setState({ n: ctx.getState().n + 1 }) }),
+      rowModel: (indices, _state, ctx) => {
+        ;(ctx as Idler)[IDLE]?.(key, function* () {
+          for (let i = 0; i < 4; i++) {
+            steps()
+            yield
+          }
+        })
+        return indices
+      },
+    }) as AnyFeature
+  }
+
+  it('a table: also from its first row model, never pending, no notification, none after destroy()', async () => {
+    vi.useFakeTimers()
+    fastClock()
+    const steps = vi.fn()
+    const t = createTable({ data: people(6), features: [background(steps)], onDiagnostic })
+    const notified = vi.fn()
+    t.subscribe(notified)
+    expect(t.getRowModel().status).toBe('idle')
+    expect(steps).not.toHaveBeenCalled()
+    await turn(IDLE_MS)
+    await turn()
+    expect(steps).toHaveBeenCalledTimes(2)
+    expect(t.getRowModel().status).toBe('idle')
+    expect(notified).not.toHaveBeenCalled()
+    t.destroy()
+    await turn(1_000)
+    expect(steps).toHaveBeenCalledTimes(2)
+    // (The fast clock makes every run a long one: DK_PERF_HINT.)
+    expect(seen.filter((d) => d.code !== 'DK_PERF_HINT')).toEqual([])
+  })
+
+  it('during SSR (no document) nothing is started: no timer is left', async () => {
+    vi.unstubAllGlobals()
+    vi.useFakeTimers()
+    const steps = vi.fn()
+    const t = createTable({ data: people(6), features: [background(steps)], onDiagnostic })
+    expect(t.getRowModel().status).toBe('idle')
+    expect(vi.getTimerCount()).toBe(0)
+    await turn(1_000)
+    expect(steps).not.toHaveBeenCalled()
   })
 })
 
