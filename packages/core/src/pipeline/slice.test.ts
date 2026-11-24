@@ -10,6 +10,7 @@ import { withSearchFn } from '../features/search/with-search-fn'
 import { sorting } from '../features/sorting/sorting'
 import { defineInterceptor } from '../intercept/define'
 import { createTable } from '../table/create-table'
+import { createDeferred } from '../table/ssr'
 import { IDLE, type Idler } from './release'
 import { createSlicer, IDLE_MS, runJob, SLICE_MS } from './slice'
 
@@ -511,15 +512,64 @@ describe('slicer.idle: background work between runs (R5)', () => {
     expect(seen.filter((d) => d.code !== 'DK_PERF_HINT')).toEqual([])
   })
 
-  it('during SSR (no document) nothing is started: no timer is left', async () => {
+  it('a table deferred on the server (createDeferred, no document) starts nothing: no timer is left (§7.2)', async () => {
     vi.unstubAllGlobals()
     vi.useFakeTimers()
     const steps = vi.fn()
-    const t = createTable({ data: people(6), features: [background(steps)], onDiagnostic })
+    const t = createDeferred(() =>
+      createTable({ data: people(6), features: [background(steps)], onDiagnostic }),
+    )
     expect(t.getRowModel().status).toBe('idle')
     expect(vi.getTimerCount()).toBe(0)
     await turn(1_000)
     expect(steps).not.toHaveBeenCalled()
+  })
+
+  it('a deferred table in the browser, and any table without a document (Node): the work runs', async () => {
+    vi.useFakeTimers()
+    const deferred = vi.fn()
+    createDeferred(() =>
+      createTable({ data: people(6), features: [background(deferred)], onDiagnostic }),
+    ).getRowModel()
+    vi.unstubAllGlobals()
+    const node = vi.fn()
+    createTable({ data: people(6), features: [background(node)], onDiagnostic }).getRowModel()
+    await turn(1_000)
+    expect(deferred).toHaveBeenCalledTimes(4)
+    expect(node).toHaveBeenCalledTimes(4)
+  })
+
+  it('its timers keep no Node process alive (unref)', async () => {
+    const real = globalThis.setTimeout
+    const unref = vi.fn()
+    const waits: number[] = []
+    vi.stubGlobal('setTimeout', (fn: () => void, ms: number) => {
+      waits.push(ms)
+      real(fn, 0)
+      return { unref }
+    })
+    const { slicer, steps, job } = (() => {
+      fastClock()
+      const slicer = createSlicer({
+        emit: () => {},
+        enabled: () => true,
+        trigger: () => 'api:test',
+        done: () => {},
+      })
+      const steps = vi.fn()
+      const job = function* () {
+        for (let i = 0; i < 3; i++) {
+          steps()
+          yield
+        }
+      }
+      return { slicer, steps, job }
+    })()
+    slicer.idle({}, job, 'f')
+    for (let k = 0; k < 20; k++) await new Promise((r) => real(r, 0))
+    expect(steps).toHaveBeenCalledTimes(3)
+    expect(waits).toEqual([IDLE_MS, 0, 0, 0])
+    expect(unref).toHaveBeenCalledTimes(4)
   })
 })
 

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PROBE, type Releasable } from '../../pipeline/release'
 import { IDLE_MS } from '../../pipeline/slice'
 import { createTable } from '../../table/create-table'
+import { createDeferred } from '../../table/ssr'
 import { columnFilters } from './index'
 
 // R5 (2.3.0): a `contains` filter answers its first keystroke from one folded string per row,
@@ -13,8 +14,9 @@ import { columnFilters } from './index'
 // that an estimate from the sampled cells reads as mostly distinct starts no work, and one
 // counted past three quarters of its rows distinct keeps its strings.
 //
-// The ids are background work of the table (`Slicer.idle`): in the browser only (`document`),
-// first slice two frames after the run that asked. A fast clock (every reading +100 ms) ends
+// The ids are background work of the table (`Slicer.idle`): wherever the table may leave a
+// timer (not when it is deferred on the server, §7.2), first slice two frames after the run that
+// asked. A fast clock (every reading +100 ms) ends
 // each slice at its first yield: 8,192 rows (STEP) per timer turn.
 
 type R = { id: number; n: number; c: unknown }
@@ -625,16 +627,34 @@ describe('contains: a string per row first, ids between keystrokes (R5)', () => 
     expect(ids(s.t)).toEqual(want(small, 'y 1'))
   })
 
-  it('during SSR (no document) the strings stay: nothing is scheduled', async () => {
+  it('a table deferred on the server (createDeferred, no document) keeps the strings: nothing is scheduled (§7.2)', async () => {
     vi.unstubAllGlobals()
     const data = spread(20_000, 5_000)
-    const { t, held } = probed(data)
+    const f = columnFilters()
+    const t = createDeferred(() =>
+      createTable({ data, rowKey: 'id', features: [f], onDiagnostic() {} }),
+    )
+    const held = (): Shape[] =>
+      ((f as Releasable)[PROBE] as () => { held: Shape[] })().held.filter(Boolean)
     t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
     expect(ids(t)).toEqual(want(data, 'y 1'))
     expect(vi.getTimerCount()).toBe(0)
     await settle()
     expect(held()[0]?.ids).toBeUndefined()
     expect(held()[0]?.to).toBeUndefined()
+  })
+
+  it('without a document and not deferred (Node): the ids are made as in the browser', async () => {
+    vi.unstubAllGlobals()
+    const data = spread(20_000, 5_000)
+    const { t, held } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    expect(ids(t)).toEqual(want(data, 'y 1'))
+    expect(held()[0]?.ids).toBeUndefined()
+    await settle()
+    expect(held()[0]?.ids).toBeInstanceOf(Uint16Array)
+    expect(held()[0]?.texts).toHaveLength(5_001)
+    expect(ids(t)).toEqual(want(data, 'y 1'))
   })
 
   it('a filter set in initialState gets its ids after the first row model', async () => {

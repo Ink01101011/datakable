@@ -16,15 +16,13 @@ import { columnFilters } from './index'
 // filter is set in one event and cleared in another.
 //
 // R5: a column that is not of few texts answers its first keystroke from a string per row and
-// gets its ids as background work of the table, in the browser. This file runs in a browser
-// phase (`document`), and a reading waits for that work to end (`made`): it is what the table
-// keeps once it has settled.
+// gets its ids as background work of the table. A reading waits for that work to end (`made`):
+// it is what the table keeps once it has settled.
 type Mem = { heapUsed: number; arrayBuffers: number }
 const { process, gc } = globalThis as unknown as {
   process: { memoryUsage(): Mem }
   gc?: () => void
 }
-;(globalThis as { document?: unknown }).document = {}
 if (typeof gc !== 'function') throw new Error('contains.gc.test.ts needs --expose-gc (core-memory)')
 
 /** JS heap + typed-array backing stores, after GCs until the array buffers stop changing. */

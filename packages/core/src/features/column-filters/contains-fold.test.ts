@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PROBE, type Releasable } from '../../pipeline/release'
 import { createTable } from '../../table/create-table'
 import { columnFilters } from './index'
@@ -14,22 +14,21 @@ import { columnFilters } from './index'
 //
 // R5 (2.3.0): only a column of few texts (at most 64 among 1,024 sampled cells) gets its ids
 // within its first keystroke. Any other column answers that keystroke from one folded string per
-// row and gets its ids afterwards, in the browser, as background work (contains-ids.test.ts);
-// past half of its rows distinct it keeps its strings. The tests below that pinned ids within
-// the first keystroke for columns of 255 to 70,000 texts now pin either that path on a column
-// the sample reads as few texts, or the ids once the background work has ended (`browser()`).
+// row and gets its ids afterwards, as background work of the table (contains-ids.test.ts); past
+// three quarters of its rows distinct it keeps its strings. The tests below that pinned ids
+// within the first keystroke for columns of 255 to 70,000 texts now pin either that path on a
+// column the sample reads as few texts, or the ids once the background work has ended
+// (`settle()`). The timers are fake in every test, so that work runs only where a test lets it.
 
+beforeEach(() => {
+  vi.useFakeTimers()
+})
 afterEach(() => {
   vi.useRealTimers()
-  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
-/** A browser phase (`document`) with fake timers: the ids of a column are made in `settle()`. */
-const browser = () => {
-  vi.stubGlobal('document', {})
-  vi.useFakeTimers()
-}
+/** Lets the background work end: the ids of a column are made. */
 const settle = () => vi.advanceTimersByTimeAsync(60_000)
 
 /** A seeded PRNG (mulberry32): the runs are reproducible. */
@@ -264,7 +263,6 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
   // the strings are shared once the ids are made: the same strings kept, no text folded twice.
   for (const d of [1_024, 1_025, 5_000]) {
     it(`${d.toLocaleString('en')} distinct texts over 20,000 rows: one folded string per text once the ids are made`, async () => {
-      browser()
       const data = spread(20_000, d)
       const want = data.filter((r) => matches(r.c, 'y 1')).map((r) => r.id)
       const { t, held } = probed(data)
@@ -284,7 +282,6 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
   }
 
   it('20,000 texts over 60,000 rows in a random order: one folded string per text once the ids are made (was 16,384 shared)', async () => {
-    browser()
     // 3 rows per text on average, seeded.
     const next = rng(4)
     const data = Array.from({ length: 60_000 }, (_, i) => ({
@@ -333,7 +330,6 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
   })
 
   it('more than 65,535 texts in a repeating column: ids of four bytes, still one fold per text', async () => {
-    browser()
     // Two rows in three hold one text (the sample reads a third of the rows as distinct), the
     // others 70,000 distinct ones. R4 P2: with half the rows distinct, as this test had it, the
     // column now keeps a string per row (the 50 % case of the P2 tests below).
@@ -477,7 +473,6 @@ describe('contains: the shape follows how many texts are distinct (R4 P2)', () =
   }
 
   it('three rows in four one text, and texts drawn from a third as many as the rows: ids once they are made', async () => {
-    browser()
     const next = rng(11)
     for (const data of [
       Array.from({ length: 20_000 }, (_, i) => ({
@@ -624,9 +619,8 @@ describe('contains: the shape follows how many texts are distinct (R4 P2)', () =
   })
 
   it('randomised: data versions on both sides of the estimate, behind a filter that moves', async () => {
-    // R5: in the browser, where a column that repeats gets its ids as background work; that
-    // work ends after about every other step (it was the ids at once, by the estimate).
-    browser()
+    // R5: a column that repeats gets its ids as background work, which ends after about every
+    // other step (it was the ids at once, by the estimate).
     const next = rng(4107)
     const pick = <X>(xs: readonly X[]) => xs[Math.floor(next() * xs.length)] as X
     const needles = ['l1', 'L12', 'same', 'E T', '@example', 'zz', 'ıl', 'MAIL9', '']

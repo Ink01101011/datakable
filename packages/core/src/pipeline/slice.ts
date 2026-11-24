@@ -147,8 +147,12 @@ export function createSlicer(host: SlicerHost): Slicer {
     // Background work waits on plain timers (no `DK_ENV_FALLBACK`: nothing waits for it).
     let wait = IDLE_MS
     while (task.state === 'running') {
-      if (task.idle) await new Promise((resolve) => setTimeout(resolve, wait))
-      else await pause(task.feature)
+      if (task.idle) {
+        // (Node: a timer that keeps no process alive.)
+        await new Promise((resolve) =>
+          (setTimeout(resolve, wait) as { unref?: () => void }).unref?.(),
+        )
+      } else await pause(task.feature)
       wait = 0
       if (task.state !== 'running') return
       const start = now()

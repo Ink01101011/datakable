@@ -65,6 +65,11 @@ export interface PipelineHost {
    * under the trigger of the run that started it. Without it nothing is sliced.
    */
   refresh?(trigger: Trigger): void
+  /**
+   * Background work (`ctx[IDLE]`, pipeline/release.ts) may start: not for a table that defers
+   * its async work on the server (§7.2: a server render leaves no timer behind).
+   */
+  idle?(): boolean
 }
 
 export interface Pipeline<T> {
@@ -344,9 +349,9 @@ export function createPipeline<T>(host: PipelineHost): Pipeline<T> {
         if (r === undefined) waiting++
         return r
       },
-      // Background work (a `contains` filter's ids): in the browser only, never during SSR.
+      // Background work (a `contains` filter's ids), where the table may leave a timer.
       [IDLE]: (key, job) => {
-        if (host.base().phase === 'client') (slicer as Slicer).idle(key, job, name)
+        if (host.idle?.()) (slicer as Slicer).idle(key, job, name)
       },
     })
 
