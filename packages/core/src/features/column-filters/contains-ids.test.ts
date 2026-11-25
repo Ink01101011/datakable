@@ -743,15 +743,16 @@ const misread = (n: number, k: number, pool: number, seed = 7): R[] => {
 // first keystroke (at most 64 texts among them). A column they misread (one text in every
 // sampled row, a text of its own in every other row) then paid a Map lookup and a new id per
 // row: 16.5 ms for the first keystroke at 100k rows against 9.2 in 2.2.0. Now a run over a column
-// with ids that may meet rows without one (no run has read every row yet) reads 4,096 rows
-// (FIRST), then looks at the ids they needed: more than 512 (BAIL, one row in eight), and it gives
-// the ids up and goes on with a string per row, keeping every fold it made; the column then gets
-// its ids as any other does, from the background work, offered by that same run. A column of up
-// to 512 texts keeps its ids whatever the order of its rows, and so does one whose many texts
-// are a tail (new in at most one row in eight). The loop of the ids itself is untouched.
-describe('contains: a run whose first rows need too many ids gives them up (R6 S1)', () => {
+// with ids that may meet rows without one (no run has read every row yet) first looks at the
+// texts of its first 2,048 rows without an id (FIRST): more than 512 distinct ones (BAIL, one
+// row in four), and the column gives its ids up before the run, which goes on with a string per
+// row; the column then gets its ids as any other does, from the background work, offered by
+// that same run. A column of up to 512 texts keeps its ids whatever the order of its rows, and
+// so does one whose many texts are a tail (new in at most one row in four). The loop of the
+// ids itself is untouched and a run still calls it once.
+describe('contains: a run whose first rows hold too many texts gives the ids up (R6 S1)', () => {
   const BAIL = 512
-  const FIRST = 4_096
+  const FIRST = 2_048
 
   for (const k of [1, 2, 8, 64]) {
     for (const pool of [0, 1_000, 20_000]) {
@@ -768,11 +769,10 @@ describe('contains: a run whose first rows need too many ids gives them up (R6 S
         const lookups = get.mock.calls.length - before
         const first = count.calls
         expect(got).toEqual(want(data, 'y 1'))
-        // The sampled cells and the 4,096 rows read with ids: no lookup per row.
-        expect(lookups).toBeLessThan(1_024 + FIRST + 100)
-        // The needle and at most each row once.
-        expect(first).toBeGreaterThan(40_000 - FIRST)
-        expect(first).toBeLessThanOrEqual(40_000 + 1)
+        // The 1,024 sampled cells, no lookup per row (the table's own Map reads are a few).
+        expect(lookups).toBeLessThan(1_024 + 100)
+        // The needle and each row once.
+        expect(first).toBe(40_000 + 1)
         const f = held()[0] as Shape
         expect(f.ids).toBeUndefined()
         expect(f.texts).toHaveLength(40_000)
@@ -881,10 +881,10 @@ describe('contains: a run whose first rows need too many ids gives them up (R6 S
     }
   })
 
-  it('texts new in one row in nine keep their ids at once, in one row in seven they give them up: the share on both sides', () => {
+  it('texts new in one row in four keep their ids at once, in one row in three they give them up: the share on both sides', () => {
     // (The sampled rows, one in forty here, hold the common text too: with a new text in one
-    // other row in eight, 500 of the first 4,096 rows are new.)
-    for (const every of [9, 7]) {
+    // other row in four, 500 of the first 2,048 rows hold a text of their own.)
+    for (const every of [4, 3]) {
       // The sampled rows and all rows but one in `every` hold one text; that one a new text.
       const rows = sampled(40_000)
       let j = 0
@@ -902,7 +902,7 @@ describe('contains: a run whose first rows need too many ids gives them up (R6 S
       const got = ids(t)
       const first = count.calls
       expect(got).toEqual(want(data, 'y 1'))
-      if (every > 8) {
+      if (every > 3) {
         expect(held()[0]?.ids).toBeInstanceOf(Uint16Array)
         expect(first).toBe(distinct + 1)
         expect(vi.getTimerCount()).toBe(0)
@@ -996,7 +996,7 @@ describe('contains: a run whose first rows need too many ids gives them up (R6 S
     }
   })
 
-  it('a run decides once, after its first 4,096 rows: rows of one text first, then a text per row, keep the ids (as before)', () => {
+  it('a run decides once, from its first 2,048 rows: rows of one text first, then a text per row, keep the ids (as before)', () => {
     // What the rule does not see: the rows that would give the ids up come after those it
     // looks at. The run keeps its ids and pays a lookup per row, as every such run did.
     const rows = sampled(20_000)
@@ -1022,29 +1022,41 @@ describe('contains: a run whose first rows need too many ids gives them up (R6 S
     }
   })
 
-  it('once a run has read every row, the next runs are the loop of the ids alone: no rows are copied, nothing can be given up', async () => {
+  it('once a run has read every row, the next runs are the loop of the ids alone: they look at no row first', async () => {
     const data = spread(20_000, 40)
     const cut = (q: string, max: number) =>
       data.filter((r) => r.n <= max && matches(r.c, q)).map((r) => r.id)
     const { t, held } = probed(data)
-    const slice = vi.spyOn(Uint32Array.prototype, 'slice')
-    // Behind a filter in front: half the rows read, the first 4,096 of them from a copy.
+    /** Cell texts that a run looked at before its loop (a Set of its own). */
+    const add = Set.prototype.add
+    let looked = 0
+    vi.spyOn(Set.prototype, 'add').mockImplementation(function (this: Set<unknown>, v: unknown) {
+      if (typeof v === 'string' && v.startsWith('City ')) looked++
+      return add.call(this, v)
+    })
+    const looks = () => {
+      const n = looked
+      looked = 0
+      return n
+    }
+    // Behind a filter in front: half the rows read, the first 2,048 of them looked at.
     t.setColumnFilter('n', { type: 'range', value: { max: 49 } })
     t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
     expect(ids(t)).toEqual(cut('y 1', 49))
     const f = held()[0] as Shape
     expect(f.ids).toBeInstanceOf(Uint8Array)
     expect(f.all).toBe(false)
-    expect(slice).toHaveBeenCalledTimes(1)
+    expect(looks()).toBe(FIRST)
+    // The same rows again: they have their ids, none is looked at.
     t.setColumnFilter('c', { type: 'contains', value: 'y 2' })
     expect(ids(t)).toEqual(cut('y 2', 49))
     expect(f.all).toBe(false)
-    expect(slice).toHaveBeenCalledTimes(2)
-    // Every row read: from here the runs copy nothing.
+    expect(looks()).toBe(0)
+    // Every row read: those without an id among the first 2,048, then no look at all.
     t.setColumnFilter('n', undefined as never)
     expect(ids(t)).toEqual(cut('y 2', 99))
     expect(f.all).toBe(true)
-    expect(slice).toHaveBeenCalledTimes(3)
+    expect(looks()).toBeGreaterThan(FIRST / 2 - 200)
     for (const q of ['y 1', 'city 3', 'zz']) {
       t.setColumnFilter('c', { type: 'contains', value: q })
       expect(ids(t)).toEqual(cut(q, 99))
@@ -1052,7 +1064,7 @@ describe('contains: a run whose first rows need too many ids gives them up (R6 S
     t.setColumnFilter('n', { type: 'range', value: { max: 9 } })
     t.setColumnFilter('c', { type: 'contains', value: 'xy' })
     expect(ids(t)).toEqual(cut('xy', 9))
-    expect(slice).toHaveBeenCalledTimes(3)
+    expect(looks()).toBe(0)
     // A column whose ids come from the background work has every row read too.
     const many = spread(20_000, 5_000)
     const made = probed(many)
@@ -1063,7 +1075,41 @@ describe('contains: a run whose first rows need too many ids gives them up (R6 S
     expect(made.held()[0]?.all).toBe(true)
     made.t.setColumnFilter('c', { type: 'contains', value: 'y 12' })
     expect(ids(made.t)).toEqual(want(many, 'y 12'))
-    expect(slice).toHaveBeenCalledTimes(3)
+    expect(looks()).toBe(0)
+  })
+
+  it('cells that are not strings are no texts: a column of two texts among numbers and arrays keeps its ids', () => {
+    // Two cells in three are a number of their own or an array (a new object per row): more
+    // than 512 distinct cells among the first 2,048 rows, two texts.
+    const data: R[] = Array.from({ length: 20_000 }, (_, i) => ({
+      id: i,
+      n: 0,
+      c: i % 3 === 0 ? `City ${i % 6} Xy` : i % 3 === 1 ? i : [`City ${i % 6} Xy`],
+    }))
+    const { t, held } = probed(data)
+    const count = countFolds()
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    const got = ids(t)
+    expect(got).toEqual(want(data, 'y 1'))
+    expect(held()[0]?.ids).toBeInstanceOf(Uint8Array)
+    expect(held()[0]?.texts).toHaveLength(2 + 1)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(count.calls).toBeGreaterThan(0)
+  })
+
+  it('the look reads 2,048 rows and no more, also of a column that gives its ids up', () => {
+    const data = misread(40_000, 1, 0)
+    const add = Set.prototype.add
+    let looked = 0
+    vi.spyOn(Set.prototype, 'add').mockImplementation(function (this: Set<unknown>, v: unknown) {
+      if (typeof v === 'string' && / Xy$/.test(v)) looked++
+      return add.call(this, v)
+    })
+    const { t, held } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    expect(ids(t)).toEqual(want(data, 'y 1'))
+    expect(held()[0]?.ids).toBeUndefined()
+    expect(looked).toBe(FIRST)
   })
 
   it('cells that are not strings in a run that gives up: the same matches and the same report as a cold table', () => {
