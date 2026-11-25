@@ -95,6 +95,8 @@ type Ids = Uint8Array | Uint16Array | Uint32Array
 interface Folds {
   ids?: Ids | undefined
   texts: (string | undefined)[]
+  /** With ids: every row has been read (each string cell has its id), by a run or by {@link toIds}. */
+  all?: boolean
   /**
    * A string per row: the ids in the making ({@link toIds}: the cells up to row `r` in the
    * shape with ids, and the id of each text met so far in `seen`), `0` when the column keeps
@@ -236,20 +238,18 @@ const STEP = 8192
 type Run = NonNullable<Extract<Compiled, { kind: 'test' }>['run']>
 
 /**
- * A run over a column with ids gives them up ({@link atOnce}) once it has made more than
- * {@link BAIL} ids that are new in more than one row in {@link SHARE} of those it has read: the
- * sample ({@link begin}) misread the column, and a lookup and a new id per row cost more than a
- * string per row (R6 S1). Up to 512 texts (8 × {@link FEW}) a column keeps its ids whatever the
- * order of its rows. One row in eight is twice what the sample allows (64 texts in 1,024 cells):
- * a column of a few frequent values with rare texts in 3 to 5 % of its rows keeps its ids, with
- * which its keystrokes are faster (three values and 3,031 rare texts over 100k rows parsed from
- * JSON: 3.9, 0.5 and 0.4 ms; given up at 256 ids and made afterwards, 5.6, 0.9 and 0.5 ms).
+ * A run over a column with ids that may meet rows without one ({@link atOnce}) reads
+ * {@link FIRST} rows, then looks at the ids they needed: more than {@link BAIL} (one row in
+ * eight), and it gives the ids up. The sample ({@link begin}) misread the column, and a lookup
+ * and a new id per row cost more than a string per row (R6 S1). Up to 512 texts
+ * (8 × {@link FEW}) a column keeps its ids whatever the order of its rows. One row in eight is
+ * twice what the sample allows (64 texts in 1,024 cells): a column of a few frequent values with
+ * rare texts in 3 to 5 % of its rows keeps its ids, with which its keystrokes are faster (three
+ * values and 3,031 rare texts over 100k rows parsed from JSON: 3.9, 0.5 and 0.4 ms; given up
+ * at 256 ids and made afterwards, 5.6, 0.9 and 0.5 ms).
  */
+const FIRST = 4096
 const BAIL = 512
-const SHARE = 8
-
-/** Where the run that gave up stopped: the index in its rows ({@link byIds} to {@link atOnce}). */
-let stop = 0
 
 /** The run of a `contains` filter over a column with a string per row ({@link Folds}). */
 const byRow =
@@ -277,11 +277,11 @@ const byRow =
  * texts that this run (or, for {@link toIds}, this job) has given an id; `pre` are strings
  * already folded per row, to take instead of folding again.
  *
- * A keystroke's run (no `pre`) that makes too many ids ({@link BAIL}, {@link SHARE}) stops at
- * that row and returns `~k` (negative) for the `k` rows it has kept, with {@link stop} set.
- * (That is all this loop holds of it: with the rest of {@link atOnce} inside the loop, or after
- * it in this function, V8 compiled the loop later and the first keystroke took 0.4 to 0.8 ms
- * longer on columns that give nothing up: six cities 4.1 ms against 3.7.)
+ * (R6 S1: this loop is as it was. A count of the ids it makes and one test of it, in the loop,
+ * cost the later keystrokes of a column whose ids come from {@link toIds} 0.13 ms each over
+ * 100k rows of 20,000 texts, 0.84 and 1.18 ms against 0.69 and 1.02; the whole of
+ * {@link atOnce} in the loop or after it in this function cost the first keystroke 0.4 to
+ * 0.8 ms on columns that give nothing up, six cities 4.1 ms against 3.7.)
  */
 const byIds =
   (
@@ -296,8 +296,6 @@ const byIds =
     let ids = f.ids as Ids
     /** Per id, this needle: 1 no match, 2 match (0: not tested yet). */
     const hit = new Uint8Array(values.length + 1)
-    const share = pre ? 0 : SHARE
-    let made = 0
     let k = 0
     for (let i = 0; i < n; i++) {
       const r = rows[i] as number
@@ -312,10 +310,6 @@ const byIds =
         // on which `includes` then took twice as long until the next collection.)
         id = seen.get(v) as number
         if (!id) {
-          if (++made * share > i && made > BAIL) {
-            stop = i
-            return ~k
-          }
           id = texts.push(pre?.[r] ?? fold(v)) - 1
           seen.set(v, id)
           f.ids = ids = wide(ids, id)
@@ -331,36 +325,40 @@ const byIds =
   }
 
 /**
- * A keystroke's run over a column that the sample gave ids at once: {@link byIds}, and if that
- * gives up, the rest of the rows with a string per row ({@link byRow}). The column then has one
- * string per row, those of the ids made so far included (no text is folded twice), and gets its
- * ids as any other column does ({@link toIds}, offered after this run).
+ * A keystroke's run over a column with ids that may meet rows without one (no run has read
+ * every row yet, {@link Folds.all}): {@link byIds} over {@link FIRST} rows, then, by the ids
+ * they needed, the other rows with {@link byIds} again or, given up, with a string per row
+ * ({@link byRow}). The column then has one string per row, those of the ids made so far
+ * included (no text is folded twice), and gets its ids as any other column does ({@link toIds},
+ * offered after this run).
  */
 const atOnce =
   (f: Folds, values: ColumnValues, needle: string): Run =>
   (rows, n, out, other) => {
-    // No id yet: those this run makes are for rows it reads, which a run that compacts its rows
-    // in place (a filter in front) must keep to find them again.
-    const first = f.texts.length < 2
-    if (first && rows === out) rows = rows.slice(0, n)
-    let k = byIds(f, values, needle, new Map())(rows, n, out, other)
-    if (k < 0) {
-      k = ~k
-      const texts = f.texts
+    const texts = f.texts
+    const had = texts.length
+    const seen = new Map<string, number>()
+    const m = Math.min(n, FIRST)
+    // (A copy: a run behind another filter compacts its rows in place.)
+    const head = rows.slice(0, m)
+    const k = byIds(f, values, needle, seen)(head, m, out, other)
+    if (texts.length - had > BAIL) {
       const ids = f.ids as Ids
       const per = new Array<string | undefined>(values.length)
-      // The folds made so far, per row: of the rows this run read, or (ids from earlier runs)
-      // of every row. (The second is a loop over the column that runs once and cold: 1.2 to
-      // 1.5 ms at 100k rows, which the first spares the first keystroke.)
-      for (let j = 0, m = first ? stop : per.length; j < m; j++) {
-        const q = first ? (rows[j] as number) : j
+      // The folds made so far, per row: of the rows just read or, with ids from earlier runs,
+      // of every row (a loop over the column that runs once: a run that gives up after the
+      // column's first is rare, a keystroke behind a filter that then lets many rows in).
+      for (let j = 0, e = had > 1 ? per.length : m; j < e; j++) {
+        const q = had > 1 ? j : (head[j] as number)
         per[q] = texts[ids[q] as number]
       }
       f.texts = per
       f.ids = undefined
-      k += byRow(per, values, needle)(rows.subarray(stop), n - stop, out.subarray(k), other)
+      return k + byRow(per, values, needle)(rows.subarray(m), n - m, out.subarray(k), other)
     }
-    return k
+    // Every row read: each cell that is a string has its id, and the next runs are `byIds`.
+    f.all = n === values.length
+    return k + byIds(f, values, needle, seen)(rows.subarray(m), n - m, out.subarray(k), other)
   }
 
 /**
@@ -403,6 +401,7 @@ export function* toIds(
       // The ids and their strings replace the strings per row.
       f.ids = to.ids as Ids
       f.texts = to.texts
+      f.all = true
       f.to = undefined
     }
     // (Not after the last step: suspended there until its next slice, the job kept the strings
@@ -448,7 +447,11 @@ function contains(fv: unknown, values: ColumnValues): Compiled {
     test: (e) => (typeof e !== 'string' ? BAD : fold(e).includes(needle) ? MATCH : NO),
     // Two loops, each small: V8 compiles a small hot loop within a keystroke or two (the two
     // in one took five keystrokes to reach its optimizing compiler, at 1.3 ms instead of 1.0).
-    run: f.ids ? atOnce(f, values, needle) : byRow(texts, values, needle),
+    run: f.ids
+      ? f.all
+        ? byIds(f, values, needle, new Map())
+        : atOnce(f, values, needle)
+      : byRow(texts, values, needle),
   }
 }
 

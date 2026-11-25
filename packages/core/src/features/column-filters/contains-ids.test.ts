@@ -25,6 +25,7 @@ type Shape = {
   ids?: Uint8Array | Uint16Array | Uint32Array
   texts: unknown[]
   to?: { r: number } | 0
+  all?: boolean
 }
 
 /** A seeded PRNG (mulberry32): the runs are reproducible. */
@@ -741,15 +742,16 @@ const misread = (n: number, k: number, pool: number, seed = 7): R[] => {
 // R6 S1 (2.3.0): the 1,024 sampled cells decided alone that a column gets its ids within the
 // first keystroke (at most 64 texts among them). A column they misread (one text in every
 // sampled row, a text of its own in every other row) then paid a Map lookup and a new id per
-// row: 16.5 ms for the first keystroke at 100k rows against 9.2 in 2.2.0. The run now counts
-// the ids it makes: past 512 (BAIL) that are new in more than one row in eight (SHARE) of those
-// it has read, it gives the ids up and goes on with a string per row, keeping every fold it
-// made; the column then gets its ids as any other does, from the background work, offered by
-// that same run. A column of up to 512 texts keeps its ids whatever the order of its rows, and
-// so does one whose many texts are a tail (new in at most one row in eight).
-describe('contains: a run that makes too many ids gives them up (R6 S1)', () => {
+// row: 16.5 ms for the first keystroke at 100k rows against 9.2 in 2.2.0. Now a run over a column
+// with ids that may meet rows without one (no run has read every row yet) reads 4,096 rows
+// (FIRST), then looks at the ids they needed: more than 512 (BAIL, one row in eight), and it gives
+// the ids up and goes on with a string per row, keeping every fold it made; the column then gets
+// its ids as any other does, from the background work, offered by that same run. A column of up
+// to 512 texts keeps its ids whatever the order of its rows, and so does one whose many texts
+// are a tail (new in at most one row in eight). The loop of the ids itself is untouched.
+describe('contains: a run whose first rows need too many ids gives them up (R6 S1)', () => {
   const BAIL = 512
-  const SHARE = 8
+  const FIRST = 4_096
 
   for (const k of [1, 2, 8, 64]) {
     for (const pool of [0, 1_000, 20_000]) {
@@ -766,10 +768,10 @@ describe('contains: a run that makes too many ids gives them up (R6 S1)', () => 
         const lookups = get.mock.calls.length - before
         const first = count.calls
         expect(got).toEqual(want(data, 'y 1'))
-        // The sampled cells, and the rows read until the 513th id (fewer than 8 x 513).
-        expect(lookups).toBeLessThan(1_024 + SHARE * (BAIL + 1) + 100)
+        // The sampled cells and the 4,096 rows read with ids: no lookup per row.
+        expect(lookups).toBeLessThan(1_024 + FIRST + 100)
         // The needle and at most each row once.
-        expect(first).toBeGreaterThan(40_000 - SHARE * (BAIL + 1))
+        expect(first).toBeGreaterThan(40_000 - FIRST)
         expect(first).toBeLessThanOrEqual(40_000 + 1)
         const f = held()[0] as Shape
         expect(f.ids).toBeUndefined()
@@ -867,7 +869,7 @@ describe('contains: a run that makes too many ids gives them up (R6 S1)', () => 
       expect(got).toEqual(want(data, 'y 1'))
       if (d > BAIL) {
         expect(held()[0]?.ids).toBeUndefined()
-        expect(first).toBeGreaterThan(20_000 - SHARE * (BAIL + 1))
+        expect(first).toBeGreaterThan(20_000 - FIRST)
         expect(vi.getTimerCount()).toBe(1)
       } else {
         expect(held()[0]?.ids).toBeInstanceOf(Uint16Array)
@@ -880,9 +882,9 @@ describe('contains: a run that makes too many ids gives them up (R6 S1)', () => 
   })
 
   it('texts new in one row in nine keep their ids at once, in one row in seven they give them up: the share on both sides', () => {
-    // (The sampled rows, one in forty here, hold the common text too: one row in eight exactly
-    // is new in fewer than an eighth of the rows read.)
-    for (const every of [SHARE + 1, SHARE - 1]) {
+    // (The sampled rows, one in forty here, hold the common text too: with a new text in one
+    // other row in eight, 500 of the first 4,096 rows are new.)
+    for (const every of [9, 7]) {
       // The sampled rows and all rows but one in `every` hold one text; that one a new text.
       const rows = sampled(40_000)
       let j = 0
@@ -900,13 +902,13 @@ describe('contains: a run that makes too many ids gives them up (R6 S1)', () => 
       const got = ids(t)
       const first = count.calls
       expect(got).toEqual(want(data, 'y 1'))
-      if (every > SHARE) {
+      if (every > 8) {
         expect(held()[0]?.ids).toBeInstanceOf(Uint16Array)
         expect(first).toBe(distinct + 1)
         expect(vi.getTimerCount()).toBe(0)
       } else {
         expect(held()[0]?.ids).toBeUndefined()
-        expect(first).toBeGreaterThan(40_000 - 2 * SHARE * (BAIL + 1))
+        expect(first).toBeGreaterThan(40_000 - FIRST)
         expect(vi.getTimerCount()).toBe(1)
       }
       vi.restoreAllMocks()
@@ -927,7 +929,7 @@ describe('contains: a run that makes too many ids gives them up (R6 S1)', () => 
     const first = count.calls
     expect(got).toEqual(cut('y 1', 49))
     // Half the rows, each folded at most once.
-    expect(first).toBeGreaterThan(20_000 - SHARE * (BAIL + 1))
+    expect(first).toBeGreaterThan(20_000 - FIRST)
     expect(first).toBeLessThanOrEqual(20_000 + 1)
     const f = held()[0] as Shape
     expect(f.ids).toBeUndefined()
@@ -969,6 +971,8 @@ describe('contains: a run that makes too many ids gives them up (R6 S1)', () => 
     expect(f.ids).toBeInstanceOf(Uint16Array)
     expect(first).toBeLessThanOrEqual(400 + 1)
     expect(vi.getTimerCount()).toBe(0)
+    // Not every row has been read: the next run looks at its first rows again.
+    expect(f.all).toBe(false)
     // Every row arrives: the run gives up and takes the 400 folds along.
     let rows: number[] = []
     const folds = during(count, () => {
@@ -982,7 +986,7 @@ describe('contains: a run that makes too many ids gives them up (R6 S1)', () => 
     expect(new Set(f.texts).has(undefined)).toBe(false)
     // (The needle is folded by each run.)
     expect(first + folds).toBeLessThanOrEqual(40_000 + 2)
-    expect(folds).toBeGreaterThan(40_000 - 400 - SHARE * (BAIL + 1))
+    expect(folds).toBeGreaterThan(40_000 - 400 - FIRST)
     expect(vi.getTimerCount()).toBe(1)
     await settle()
     expect(f.to).toBe(0)
@@ -990,6 +994,76 @@ describe('contains: a run that makes too many ids gives them up (R6 S1)', () => 
       t.setColumnFilter('c', { type: 'contains', value: q })
       expect(ids(t)).toEqual(cut(q, 99))
     }
+  })
+
+  it('a run decides once, after its first 4,096 rows: rows of one text first, then a text per row, keep the ids (as before)', () => {
+    // What the rule does not see: the rows that would give the ids up come after those it
+    // looks at. The run keeps its ids and pays a lookup per row, as every such run did.
+    const rows = sampled(20_000)
+    const data: R[] = Array.from({ length: 20_000 }, (_, i) => ({
+      id: i,
+      n: 0,
+      c: rows.has(i) || i < 5_000 ? 'Same Text Xy' : `City ${i} Xy`,
+    }))
+    const distinct = new Set(data.map((r) => r.c)).size
+    expect(distinct).toBeGreaterThan(14_000)
+    const { t, held } = probed(data)
+    const count = countFolds()
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    const got = ids(t)
+    const first = count.calls
+    expect(got).toEqual(want(data, 'y 1'))
+    expect(first).toBe(distinct + 1)
+    expect(held()[0]?.ids).toBeInstanceOf(Uint16Array)
+    expect(held()[0]?.all).toBe(true)
+    for (const q of ['ty 19', 'same', 'zz']) {
+      t.setColumnFilter('c', { type: 'contains', value: q })
+      expect(ids(t)).toEqual(want(data, q))
+    }
+  })
+
+  it('once a run has read every row, the next runs are the loop of the ids alone: no rows are copied, nothing can be given up', async () => {
+    const data = spread(20_000, 40)
+    const cut = (q: string, max: number) =>
+      data.filter((r) => r.n <= max && matches(r.c, q)).map((r) => r.id)
+    const { t, held } = probed(data)
+    const slice = vi.spyOn(Uint32Array.prototype, 'slice')
+    // Behind a filter in front: half the rows read, the first 4,096 of them from a copy.
+    t.setColumnFilter('n', { type: 'range', value: { max: 49 } })
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    expect(ids(t)).toEqual(cut('y 1', 49))
+    const f = held()[0] as Shape
+    expect(f.ids).toBeInstanceOf(Uint8Array)
+    expect(f.all).toBe(false)
+    expect(slice).toHaveBeenCalledTimes(1)
+    t.setColumnFilter('c', { type: 'contains', value: 'y 2' })
+    expect(ids(t)).toEqual(cut('y 2', 49))
+    expect(f.all).toBe(false)
+    expect(slice).toHaveBeenCalledTimes(2)
+    // Every row read: from here the runs copy nothing.
+    t.setColumnFilter('n', undefined as never)
+    expect(ids(t)).toEqual(cut('y 2', 99))
+    expect(f.all).toBe(true)
+    expect(slice).toHaveBeenCalledTimes(3)
+    for (const q of ['y 1', 'city 3', 'zz']) {
+      t.setColumnFilter('c', { type: 'contains', value: q })
+      expect(ids(t)).toEqual(cut(q, 99))
+    }
+    t.setColumnFilter('n', { type: 'range', value: { max: 9 } })
+    t.setColumnFilter('c', { type: 'contains', value: 'xy' })
+    expect(ids(t)).toEqual(cut('xy', 9))
+    expect(slice).toHaveBeenCalledTimes(3)
+    // A column whose ids come from the background work has every row read too.
+    const many = spread(20_000, 5_000)
+    const made = probed(many)
+    made.t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    made.t.getRowModel()
+    await settle()
+    expect(made.held()[0]?.ids).toBeInstanceOf(Uint16Array)
+    expect(made.held()[0]?.all).toBe(true)
+    made.t.setColumnFilter('c', { type: 'contains', value: 'y 12' })
+    expect(ids(made.t)).toEqual(want(many, 'y 12'))
+    expect(slice).toHaveBeenCalledTimes(3)
   })
 
   it('cells that are not strings in a run that gives up: the same matches and the same report as a cold table', () => {
@@ -1437,6 +1511,43 @@ describe('contains: background work that throws (R6 S5)', () => {
       expect(ids(t)).toEqual(want(data, q))
       expect(vi.getTimerCount()).toBe(0)
     }
+  })
+
+  it('strict: the report reaches onDiagnostic; what strict throws for it stays in the timer turn, unhandled nowhere', async () => {
+    fastClock()
+    const data = rows()
+    const seen: Diagnostic[] = []
+    const rejected = vi.fn()
+    const proc = (
+      globalThis as unknown as {
+        process: Record<'on' | 'off', (event: string, listener: () => void) => void>
+      }
+    ).process
+    proc.on('unhandledRejection', rejected)
+    const t = createTable({
+      data,
+      rowKey: 'id',
+      strict: true,
+      features: [columnFilters()],
+      onDiagnostic: (d) => {
+        seen.push(d)
+      },
+    })
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    expect(ids(t)).toEqual(want(data, 'y 1'))
+    const spy = failing(new TypeError('x is not a function'), 'y 1')
+    await turn(IDLE_MS)
+    spy.mockRestore()
+    expect(seen.map((d) => d.code)).toEqual(['DK_INTERNAL'])
+    // The table goes on: no work is started again, the rows are exact.
+    t.setColumnFilter('c', { type: 'contains', value: 'y 12' })
+    expect(ids(t)).toEqual(want(data, 'y 12'))
+    expect(vi.getTimerCount()).toBe(0)
+    vi.useRealTimers()
+    await new Promise((r) => setTimeout(r, 0))
+    proc.off('unhandledRejection', rejected)
+    expect(rejected).not.toHaveBeenCalled()
+    t.destroy()
   })
 
   it('destroy() after the work threw, and a table made again on the same data: nothing left, nothing thrown', async () => {

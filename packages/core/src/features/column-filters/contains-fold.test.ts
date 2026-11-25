@@ -366,8 +366,8 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
       // own in the ninth: the 256th and the 65,536th text arrive in the middle of the first run.
       // R5: the ids are made within the first keystroke only for a column the sample reads as
       // few texts (it was three rows in four one text, which now gets them afterwards; those
-      // widths are crossed there too, contains-ids.test.ts). R6 S1: and only while the texts of
-      // the run are new in at most one row in eight (it was `d - 1` texts twice over in the rows
+      // widths are crossed there too, contains-ids.test.ts). R6 S1: and only while the first
+      // 4,096 rows of its run need at most 512 ids (it was `d - 1` texts twice over in the rows
       // the sample does not read, each new in its row: that run now gives up its ids, see "a
       // column the sample misreads" below).
       const n = 9 * (d - 1) + 1_024
@@ -592,9 +592,9 @@ describe('contains: the shape follows how many texts are distinct (R4 P2)', () =
   // R6 S1 (2.3.0): this column took its ids all the same, one for nearly every row, and paid a
   // lookup per row for them: 16.5 ms for the first keystroke at 100k rows against 9.2 in 2.2.0.
   // The test pinned that ("ids for nearly every row": one fold per distinct text, a Uint16Array
-  // of ids after the first keystroke). The run now counts the ids it makes and gives them up
-  // past 512 that are new in more than one row in eight of those it has read: the column goes
-  // on with a string per row, as a column read as distinct does, and keeps the folds it made.
+  // of ids after the first keystroke). The run now looks at the ids that its first 4,096 rows
+  // needed and gives them up past 512 (one row in eight): the column goes on with a string per
+  // row, as a column read as distinct does, and keeps the folds it made.
   it('a column the sample misreads as one text: the run gives up its ids, a string per row, no text folded twice, the same rows', async () => {
     const data = misread(30_000)
     const needles = ['l1', 'l12', 'same', 'E T', '@example', 'zz', 'l29']
@@ -617,8 +617,8 @@ describe('contains: the shape follows how many texts are distinct (R4 P2)', () =
     // gave up share one), and the elements of the array cells (until one matches).
     expect(first).toBeGreaterThan(distinct)
     expect(first).toBeLessThanOrEqual(strings + 2 * arrays + 1)
-    // The 1,024 sampled cells and the rows read until the 513th id: no lookup per row.
-    expect(lookups).toBeLessThan(1_024 + 700)
+    // The 1,024 sampled cells and the 4,096 rows read with ids: no lookup per row.
+    expect(lookups).toBeLessThan(1_024 + 4_096 + 100)
     expect(held()[0]?.ids).toBeUndefined()
     expect(held()[0]?.texts).toHaveLength(30_000)
     expect(got).toEqual(want.get('l1'))
