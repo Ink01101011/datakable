@@ -362,31 +362,36 @@ describe('contains: sharing past 1,024 distinct texts (R2 N4)', () => {
 
   it('the id widths, each crossed in the middle of a run: 255 / 256 and 65,535 / 65,536 texts', () => {
     for (const d of [65_534, 65_535, 65_536, 65_537]) {
-      // One text in every row the sample reads, the other rows `d - 1` texts twice over: the
-      // 256th and the 65,536th text arrive in the middle of the first run. R5: the ids are
-      // made within the first keystroke only for a column the sample reads as few texts (it
-      // was three rows in four one text, which now gets them afterwards; those widths are
-      // crossed there too, contains-ids.test.ts).
-      const n = 2 * (d - 1) + 1_024
+      // One text in every row the sample reads and in eight of nine other rows, a text of its
+      // own in the ninth: the 256th and the 65,536th text arrive in the middle of the first run.
+      // R5: the ids are made within the first keystroke only for a column the sample reads as
+      // few texts (it was three rows in four one text, which now gets them afterwards; those
+      // widths are crossed there too, contains-ids.test.ts). R6 S1: and only while the texts of
+      // the run are new in at most one row in eight (it was `d - 1` texts twice over in the rows
+      // the sample does not read, each new in its row: that run now gives up its ids, see "a
+      // column the sample misreads" below).
+      const n = 9 * (d - 1) + 1_024
       const read = sampled(n)
       let j = 0
       const data = Array.from({ length: n }, (_, i) => ({
         id: i,
-        c: read.has(i) ? 'Same City Xy' : `City ${j++ % (d - 1)} Xy`,
+        c: read.has(i) || j++ % 9 || j > 9 * (d - 1) ? 'Same City Xy' : `City ${(j - 1) / 9} Xy`,
       }))
       expect(new Set(data.map((r) => r.c)).size).toBe(d)
       const needles = ['y 1', 'city 6553', 'xy', 'zz']
       const want = needles.map((q) => data.filter((r) => matches(r.c, q)).map((r) => r.id))
-      const t = table(data)
+      const { t, held } = probed(data)
       const count = countFolds()
       needles.forEach((q, k) => {
         t.setColumnFilter('c', { type: 'contains', value: q })
         expect(ids(t)).toEqual(want[k])
       })
       expect(count.calls).toBe(d + 4)
+      expect(held()[0]?.ids).toBeInstanceOf(d > 65_535 ? Uint32Array : Uint16Array)
       vi.restoreAllMocks()
     }
-  })
+    // (Four tables of 590,000 rows: 2.7 s alone.)
+  }, 60_000)
 
   it('rows a filter in front hid are folded when they arrive: the same rows either way', () => {
     type Q = { id: number; n: number; c: unknown }
@@ -565,8 +570,7 @@ describe('contains: the shape follows how many texts are distinct (R4 P2)', () =
 
   /**
    * A column the sample reads as one text (every sampled row holds it) that is distinct
-   * everywhere else: it takes ids all the same, more of them than a repeating column has. Some
-   * cells are not strings.
+   * everywhere else. Some cells are not strings.
    */
   const misread = (n: number): Q[] => {
     const rows = sampled(n)
@@ -585,31 +589,54 @@ describe('contains: the shape follows how many texts are distinct (R4 P2)', () =
     }))
   }
 
-  it('a column the sample misreads as one text: ids for nearly every row, the same rows', () => {
+  // R6 S1 (2.3.0): this column took its ids all the same, one for nearly every row, and paid a
+  // lookup per row for them: 16.5 ms for the first keystroke at 100k rows against 9.2 in 2.2.0.
+  // The test pinned that ("ids for nearly every row": one fold per distinct text, a Uint16Array
+  // of ids after the first keystroke). The run now counts the ids it makes and gives them up
+  // past 512 that are new in more than one row in eight of those it has read: the column goes
+  // on with a string per row, as a column read as distinct does, and keeps the folds it made.
+  it('a column the sample misreads as one text: the run gives up its ids, a string per row, no text folded twice, the same rows', async () => {
     const data = misread(30_000)
     const needles = ['l1', 'l12', 'same', 'E T', '@example', 'zz', 'l29']
     const want = new Map(
       needles.map((q) => [q, data.filter((r) => matches(r.c, q)).map((r) => r.id)]),
     )
     const arrays = data.filter((r) => Array.isArray(r.c)).length
+    const strings = data.filter((r) => typeof r.c === 'string').length
     const distinct = new Set(data.map((r) => r.c).filter((c) => typeof c === 'string')).size
     expect(distinct).toBeGreaterThan(0.9 * 30_000)
     const { t, held } = probed(data)
     const count = countFolds()
+    const get = vi.spyOn(Map.prototype, 'get')
+    const before = get.mock.calls.length
     t.setColumnFilter('c', { type: 'contains', value: 'l1' })
     const got = ids(t)
-    // One fold per distinct text, and the elements of the array cells (until one matches).
-    expect(count.calls).toBeGreaterThan(distinct)
-    expect(count.calls).toBeLessThanOrEqual(distinct + 2 * arrays + 1)
-    expect(held()[0]?.ids).toBeInstanceOf(Uint16Array)
+    const first = count.calls
+    const lookups = get.mock.calls.length - before
+    // At most one fold per row that holds a string (the rows of 'Same Text' read before the run
+    // gave up share one), and the elements of the array cells (until one matches).
+    expect(first).toBeGreaterThan(distinct)
+    expect(first).toBeLessThanOrEqual(strings + 2 * arrays + 1)
+    // The 1,024 sampled cells and the rows read until the 513th id: no lookup per row.
+    expect(lookups).toBeLessThan(1_024 + 700)
+    expect(held()[0]?.ids).toBeUndefined()
+    expect(held()[0]?.texts).toHaveLength(30_000)
     expect(got).toEqual(want.get('l1'))
     for (const q of needles) {
       count.calls = 0
       t.setColumnFilter('c', { type: 'contains', value: q })
       const rows = ids(t)
+      // The needle and the array cells: no row is folded again, those read before the run gave
+      // up included.
       expect(count.calls).toBeLessThanOrEqual(1 + 2 * arrays)
       expect(rows).toEqual(want.get(q))
     }
+    // The background work counts the texts and leaves the strings (nine rows in ten distinct).
+    count.calls = 0
+    await settle()
+    expect(count.calls).toBe(0)
+    expect(held()[0]?.ids).toBeUndefined()
+    expect((held()[0] as { to?: unknown }).to).toBe(0)
     // Cleared and typed back, emptied and typed back: the same rows.
     t.setColumnFilter('c', undefined as never)
     expect(ids(t)).toHaveLength(30_000)

@@ -193,10 +193,8 @@ function filterRows(
       continue
     }
     const c = compile(filter, values)
-    const { keep, later } = c as Extract<Compiled, { kind: 'test' }>
+    const keep = (c as Extract<Compiled, { kind: 'test' }>).keep
     used.push(keep)
-    // `contains`, a string per row: its ids are made between runs.
-    if (later) (ctx as Idler)[IDLE]?.(keep as object, later)
     if (c.kind === 'off') continue
     const index = columnIndex(ctx.columns, id)
     if (c.kind === 'bad') {
@@ -228,6 +226,10 @@ function filterRows(
         })
         n = k
       } else n = apply(c, values, ctx.data, src, n, out)
+      // `contains`, a string per row (also since this run, which gave its ids up): its ids
+      // are made between runs.
+      const later = (c as Extract<Compiled, { kind: 'test' }>).later
+      if (later) (ctx as Idler)[IDLE]?.(keep as object, later)
       if (failures.count > 0) report(ctx, c, id, String((filter as RawFilter).type), index)
     } finally {
       failures.reset()
