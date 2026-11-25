@@ -1,5 +1,7 @@
 import { keepDiagnostics } from '../diagnostics/catalog'
+import { DEV } from '../diagnostics/env'
 import type { Emit, Trigger } from '../diagnostics/types'
+import { errorName } from '../intercept/classify'
 import { envDiagnostics } from './env-codes'
 
 keepDiagnostics(envDiagnostics)
@@ -48,6 +50,12 @@ export interface Slicer {
    * costs, never its result. It stops when it returns, at {@link cancel}, or when it is called
    * again for `key` without a job (from there nothing keeps the job or `key`, though its timer
    * is still to fire); not at {@link end} (a memoised step asks for nothing).
+   *
+   * A job that throws (a bug in DataKable or a failed allocation: these jobs call no user code)
+   * ends there. It is not started again for `key`, so the runs that still offer it start
+   * nothing, and what it was to make cheaper stays as it was. Development reports the first one
+   * of a table as `DK_INTERNAL`, with the error as its cause (R6 S5: it ended with no report
+   * and was started again at every keystroke).
    */
   idle(key: object, job: SliceJob<unknown> | undefined, feature: string): void
   /** Starts a pipeline run: jobs that no step asks for until {@link end} are cancelled. */
@@ -139,6 +147,8 @@ export function createSlicer(host: SlicerHost): Slicer {
   const running = new Set<Task>()
   let asked: Set<Task> | undefined
   let reported = false
+  /** Development: background work that threw was reported (once per table). */
+  let told = false
 
   function pause(feature: string): Promise<void> {
     const s = (globalThis as { scheduler?: Scheduler }).scheduler
@@ -178,6 +188,28 @@ export function createSlicer(host: SlicerHost): Slicer {
     }
     running.delete(task)
     if (!task.idle) host.done(task.trigger)
+    else if (task.state === 'failed') {
+      // Nothing asks for its error: the task stays as the mark that the work of its key failed.
+      const error = task.value
+      task.value = undefined
+      if (DEV && !told) {
+        told = true
+        host.emit(
+          'DK_INTERNAL',
+          {
+            op: 'pipeline:step',
+            problem: 'escaped',
+            slot: task.feature,
+            errorName: errorName(error) as string,
+            message: (error as { message?: unknown } | null | undefined)?.message,
+            fallback:
+              'its background work was stopped and is not started again for the same data ' +
+              '(results are not affected: the work only makes later runs cheaper)',
+          },
+          { cause: error },
+        )
+      }
+    }
   }
 
   /** Starts the job for `key`; its task is driven once it is in `running`. */
@@ -230,7 +262,7 @@ export function createSlicer(host: SlicerHost): Slicer {
         if (job) return
         stop(known)
         running.delete(known)
-      } else if (job) {
+      } else if (job && known?.state !== 'failed') {
         const task = launch(key, job, feature, true)
         running.add(task)
         void drive(task).catch(() => {})

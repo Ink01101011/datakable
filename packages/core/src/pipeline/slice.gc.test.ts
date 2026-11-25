@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createDefaultFeatures } from '../preset'
 import { createTable } from '../table/create-table'
-import { createSlicer } from './slice'
+import { createSlicer, IDLE_MS } from './slice'
 
 // #135: a job that ended keeps only its result. Its generator object, once done, still holds its
 // frame (V8 keeps a finished generator's parameters and registers): the run context the job was
@@ -170,4 +170,41 @@ describe('slicer: background work that is stopped keeps nothing (R5)', () => {
       expect(held?.deref()).toBeUndefined()
     })
   }
+})
+
+// R6 S5 (2.3.0): background work that threw is not started again for its key; what stays for
+// the key is that mark alone, not the job's frame and not the error.
+describe('slicer.idle: background work that threw keeps nothing (R6 S5)', () => {
+  it('its frame and its error go; its key stays marked as failed', async () => {
+    const slicer = createSlicer({
+      emit: () => {},
+      enabled: () => true,
+      trigger: () => ({ kind: 'data' }) as never,
+      done: () => {},
+    })
+    const key = {}
+    let frame: WeakRef<object> | undefined
+    let thrown: WeakRef<object> | undefined
+    let starts = 0
+    const job = () => {
+      starts++
+      const big = { payload: new Uint32Array(1000) }
+      const error = new Error('failed')
+      frame = new WeakRef(big)
+      thrown = new WeakRef(error)
+      return (function* (h: object, e: Error) {
+        yield
+        throw Object.assign(e, { size: Object.keys(h).length })
+      })(big, error)
+    }
+    slicer.idle(key, job, 'f')
+    await new Promise((r) => setTimeout(r, IDLE_MS + 20))
+    await settle()
+    used()
+    expect(frame?.deref()).toBeUndefined()
+    expect(thrown?.deref()).toBeUndefined()
+    slicer.idle(key, job, 'f')
+    await settle()
+    expect(starts).toBe(1)
+  })
 })

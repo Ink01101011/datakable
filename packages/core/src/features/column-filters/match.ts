@@ -303,7 +303,14 @@ export function* toIds(
     let m = 0
     while (m < STEP && to.r < n) rows[m++] = to.r++
     // (Kept in place: nothing reads what matched. A cell that is not a string keeps no id.)
-    run(rows, m, rows, () => false)
+    try {
+      run(rows, m, rows, () => false)
+    } catch (e) {
+      // A bug or a failed allocation (R6 S5): the column keeps its strings, which are complete,
+      // and the ids that were being made go. The table reports it (`Slicer.idle`).
+      f.to = 0
+      throw e
+    }
     if (to.texts.length > MOST * n) f.to = 0
     else if (to.r === n) {
       // The ids and their strings replace the strings per row.

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Diagnostic } from '../../diagnostics/types'
 import { PROBE, type Releasable } from '../../pipeline/release'
 import { IDLE_MS } from '../../pipeline/slice'
 import { createTable } from '../../table/create-table'
@@ -894,5 +895,176 @@ describe('contains: exact at every moment of the background work (R5, randomised
     // (Half-made ids are met with real timers only when a step lands between two slices: the
     // seeded runs on fake timers above meet them every time.)
     for (const shape of ['ids', 'rows', 'waiting']) expect(met.has(shape)).toBe(true)
+  })
+})
+
+// R6 S5 (2.3.0): the background work calls no user code (it reads cells already materialised),
+// so only a bug in DataKable or a failed allocation makes it throw. It then ended with no report
+// and was started again at every keystroke. Now the column keeps its strings for good, no work is
+// started again for those cells, and development reports it once per table (`DK_INTERNAL`). The
+// throw is injected in `String#includes`, which the work calls with the needle of its keystroke.
+describe('contains: background work that throws (R6 S5)', () => {
+  type Q = R & { d: string }
+  const rows = (): Q[] =>
+    spread(20_000, 5_000).map((r) => ({ ...r, d: `Town ${(r.id * 31) % 3_000} Zq` }))
+  const both = (data: Q[], c: string, d: string) =>
+    data.filter((r) => matches(r.c, c) && matches(r.d, d)).map((r) => r.id)
+  const cold = (data: Q[], c: string, d: string) => {
+    const t = createTable({ data, rowKey: 'id', features: [columnFilters()], onDiagnostic() {} })
+    t.setColumnFilter('c', { type: 'contains', value: c })
+    t.setColumnFilter('d', { type: 'contains', value: d })
+    const out = ids(t)
+    t.destroy()
+    return out
+  }
+  /** While installed, the work of a filter whose needle is one of `needles` throws `error`. */
+  const failing = (error: unknown, ...needles: string[]) => {
+    const real = String.prototype.includes
+    return vi.spyOn(String.prototype, 'includes').mockImplementation(function (
+      this: string,
+      q: string,
+      at?: number,
+    ) {
+      if (needles.includes(q)) throw error
+      return real.call(this, q, at)
+    })
+  }
+
+  it("development: one DK_INTERNAL per table with the error as its cause; the columns keep their strings, no work starts again, the rows are a cold table's", async () => {
+    fastClock()
+    const data = rows()
+    const seen: Diagnostic[] = []
+    const f = columnFilters()
+    const t = createTable({
+      data,
+      rowKey: 'id',
+      features: [f],
+      onDiagnostic: (d) => {
+        seen.push(d)
+      },
+    })
+    const held = (): Shape[] =>
+      ((f as Releasable)[PROBE] as () => { held: Shape[] })().held.filter(Boolean)
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    t.setColumnFilter('d', { type: 'contains', value: 'n 2' })
+    const first = ids(t)
+    expect(first).toEqual(both(data, 'y 1', 'n 2'))
+    // The work of both columns waits.
+    expect(vi.getTimerCount()).toBe(2)
+    const boom = new RangeError('Array buffer allocation failed')
+    const spy = failing(boom, 'y 1', 'n 2')
+    await turn(IDLE_MS)
+    await turn(1_000)
+    spy.mockRestore()
+    expect(vi.getTimerCount()).toBe(0)
+    const internal = seen.filter((d) => d.code === 'DK_INTERNAL')
+    // Two jobs threw: one report for the table.
+    expect(internal).toHaveLength(1)
+    const d = internal[0] as Diagnostic
+    expect(d.level).toBe('error')
+    expect(d.where).toEqual({ kind: 'operation', op: 'pipeline:step', slot: 'columnFilters' })
+    expect(d.details).toMatchObject({ op: 'pipeline:step', errorName: 'RangeError' })
+    expect(d.problem).toMatch(/RangeError thrown inside DataKable code/)
+    expect(d.impact).toMatch(/background work was stopped/)
+    expect(d.fix.some((x) => x.includes('issues/new?'))).toBe(true)
+    expect(d.context.cause).toBe(boom)
+    expect(seen.map((x) => x.code)).toEqual(['DK_INTERNAL'])
+    // No row model changed, none is in error.
+    expect(t.getRowModel().status).toBe('idle')
+    expect(ids(t)).toEqual(first)
+    // The columns keep a string per row; the ids that were being made are gone.
+    expect(held()).toHaveLength(2)
+    for (const h of held()) {
+      expect(h.ids).toBeUndefined()
+      expect(h.to).toBe(0)
+      expect(h.texts).toHaveLength(20_000)
+    }
+    // The next keystrokes start no work and match as a cold table does.
+    for (const [c, e] of [
+      ['y 12', 'n 2'],
+      ['y 12', 'n 21'],
+      ['xy', 'zq'],
+      ['zz', 'n 2'],
+    ] as const) {
+      t.setColumnFilter('c', { type: 'contains', value: c })
+      t.setColumnFilter('d', { type: 'contains', value: e })
+      const got = ids(t)
+      expect(got).toEqual(both(data, c, e))
+      expect(got).toEqual(cold(data, c, e))
+      expect(vi.getTimerCount()).toBe(0)
+    }
+    // Cleared and typed back while the cells are still there: no work either.
+    t.setColumnFilter('c', undefined as never)
+    expect(ids(t)).toEqual(data.filter((r) => matches(r.d, 'n 2')).map((r) => r.id))
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    expect(ids(t)).toEqual(first)
+    expect(vi.getTimerCount()).toBe(0)
+    await settle()
+    expect(seen).toHaveLength(1)
+    // New data is offered the work again: it runs to its end this time.
+    const next = data.map((r) => ({ ...r }))
+    t.setOptions({ data: next })
+    expect(ids(t)).toEqual(first)
+    expect(vi.getTimerCount()).toBe(2)
+    await settle()
+    expect(held()).toHaveLength(2)
+    for (const h of held()) expect(h.ids).toBeInstanceOf(Uint16Array)
+    t.setColumnFilter('c', { type: 'contains', value: 'y 12' })
+    expect(ids(t)).toEqual(both(next, 'y 12', 'n 2'))
+    expect(seen).toHaveLength(1)
+    t.destroy()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('a slice that throws in the middle of the work: the strings stay complete, later runs are exact', async () => {
+    fastClock()
+    const data = rows()
+    const { t, held } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    expect(ids(t)).toEqual(want(data, 'y 1'))
+    // The first slice gives 8,192 rows their ids; the second one throws (a value that is no Error).
+    await turn(IDLE_MS)
+    const f = held()[0] as Shape
+    expect((f.to as { r: number }).r).toBe(STEP)
+    const spy = failing('boom', 'y 1')
+    await turn()
+    spy.mockRestore()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(held()[0]?.to).toBe(0)
+    expect(held()[0]?.ids).toBeUndefined()
+    expect(new Set(held()[0]?.texts).has(undefined)).toBe(false)
+    for (const q of ['y 1', 'y 12', 'city 4', 'zz']) {
+      t.setColumnFilter('c', { type: 'contains', value: q })
+      expect(ids(t)).toEqual(want(data, q))
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  })
+
+  it('destroy() after the work threw, and a table made again on the same data: nothing left, nothing thrown', async () => {
+    fastClock()
+    const data = rows()
+    const f = columnFilters()
+    const seen: Diagnostic[] = []
+    const make = () =>
+      createTable({
+        data,
+        rowKey: 'id',
+        features: [f],
+        onDiagnostic: (d) => {
+          seen.push(d)
+        },
+      })
+    const t = make()
+    t.setColumnFilter('c', { type: 'contains', value: 'y 1' })
+    expect(ids(t)).toEqual(want(data, 'y 1'))
+    const spy = failing(new TypeError('x is not a function'), 'y 1')
+    await turn(IDLE_MS)
+    spy.mockRestore()
+    expect(seen.map((d) => d.code)).toEqual(['DK_INTERNAL'])
+    t.destroy()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(((f as Releasable)[PROBE] as () => { held: unknown[] })().held).toEqual([])
+    await settle()
+    expect(seen).toHaveLength(1)
   })
 })

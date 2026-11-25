@@ -483,26 +483,99 @@ describe('slicer.idle: background work between runs (R5)', () => {
     expect(steps).not.toHaveBeenCalled()
   })
 
-  it('a job that throws ends quietly: no rejection, no report', async () => {
-    const { slicer, done, emit } = idler()
+  // R6 S5 (2.3.0): a job that threw ended with no report, also in development (this test asserted
+  // that nothing was emitted), and every run that offered the work started it again. Only a bug
+  // in DataKable or a failed allocation throws there, and it stayed invisible. Now development
+  // reports it once per table, and the work is not started again for its key.
+  it('a job that throws: no rejection, DK_INTERNAL once per table in development, not started again for its key', async () => {
+    const { slicer, done, emit, steps, job } = idler()
     const rejected = vi.fn()
     const proc = (globalThis as unknown as { process: NodeProcess }).process
     proc.on('unhandledRejection', rejected)
+    const key = {}
+    const error = new TypeError('job failed')
+    const starts = vi.fn()
+    const failing = function* () {
+      starts()
+      yield
+      throw error
+    }
+    slicer.idle(key, failing, 'f')
+    await turn(1_000)
+    expect(starts).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(emit.mock.calls).toEqual([
+      [
+        'DK_INTERNAL',
+        {
+          op: 'pipeline:step',
+          problem: 'escaped',
+          slot: 'f',
+          errorName: 'TypeError',
+          message: 'job failed',
+          fallback: expect.stringContaining('background work'),
+        },
+        { cause: error },
+      ],
+    ])
+    // Offered again by the next runs (the next keystrokes): not started, no timer.
+    slicer.idle(key, failing, 'f')
+    slicer.begin()
+    slicer.end()
+    slicer.idle(key, failing, 'f')
+    expect(starts).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+    // Its key no longer used, then offered again: still not started.
+    slicer.idle(key, undefined, 'f')
+    slicer.idle(key, failing, 'f')
+    await turn(1_000)
+    expect(starts).toHaveBeenCalledTimes(1)
+    // Another key (other cells) is started; failing too, it is not reported again (a non-Error
+    // value thrown as well).
+    slicer.idle({}, failing, 'f')
     slicer.idle(
       {},
+      // biome-ignore lint/correctness/useYield: a job that throws at its first slice
       function* () {
-        yield
-        throw new Error('job failed')
+        throw 'not an error'
       },
-      'f',
+      'g',
     )
     await turn(1_000)
+    expect(starts).toHaveBeenCalledTimes(2)
+    expect(emit).toHaveBeenCalledTimes(1)
+    // Work for another key still runs to its end.
+    slicer.idle({}, job(3), 'f')
+    await turn(1_000)
+    expect(steps).toHaveBeenCalledTimes(3)
+    expect(vi.getTimerCount()).toBe(0)
+    // cancel() (destroy) after a failure: nothing to stop, nothing thrown.
+    slicer.cancel()
+    slicer.idle(key, failing, 'f')
+    expect(starts).toHaveBeenCalledTimes(2)
     vi.useRealTimers()
     await new Promise((r) => setTimeout(r, 0))
     proc.off('unhandledRejection', rejected)
     expect(rejected).not.toHaveBeenCalled()
     expect(done).not.toHaveBeenCalled()
-    expect(emit).not.toHaveBeenCalled()
+  })
+
+  it('a job that throws a value that is no Error is reported by its type', async () => {
+    const { slicer, emit } = idler()
+    slicer.idle(
+      {},
+      // biome-ignore lint/correctness/useYield: a job that throws at its first slice
+      function* () {
+        throw 'not an error'
+      },
+      'g',
+    )
+    await turn(1_000)
+    expect(emit).toHaveBeenCalledTimes(1)
+    expect(emit.mock.calls[0]?.[0]).toBe('DK_INTERNAL')
+    expect(emit.mock.calls[0]?.[1]).toMatchObject({ slot: 'g', errorName: 'non-Error string' })
+    expect(emit.mock.calls[0]?.[2]).toEqual({ cause: 'not an error' })
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   /** A feature that asks for background work at each run of its step. */
