@@ -131,16 +131,20 @@ What changed in 2.3.0:
   rows; when each row holds a string of its own (data parsed from JSON), the lookups cost what
   folding saved and the first keystroke takes as long as in 2.2.0 (6.2 ms in both), the next
   0.5 ms against 1.4 ms. If the 1,024 cells show few texts in a column that
-  holds many, the keystroke finds out before it filters: it looks at its first 2,048 rows, and
-  with more than 512 distinct texts among them (one row in four) the column gives its ids up,
-  answers from a folded string per row and leaves the ids to the background work, as any
-  other column does. With every sampled cell holding one text and the other 99,000 cells
-  distinct, the first keystroke takes 7.8 ms (9.4 ms in 2.2.0); with the other cells holding
+  holds many, the keystroke finds out before it filters: it looks at 2,048 rows of its run, in
+  32 blocks of 64 rows spread over it, and with more than 512 distinct texts among them (one
+  row in four) the column gives its ids up, answers from a folded string per row and leaves the
+  ids to the background work, as any other column does. With every sampled cell holding one
+  text and the other 99,000 cells distinct, the first keystroke takes 7.6 ms (9.2 ms in
+  2.2.0); with the other cells holding
   one of 20,000 texts, 7.4 ms (9.6 ms), and the next keystroke 0.8 ms (1.4 ms), as on
   any column whose ids come from the background work. A column of up to 512 texts keeps its
   ids whatever the order of its rows, and so does a column whose rare texts sit in at most
-  one row in four. The keystroke looks at those rows only: a column whose first 2,048 rows
-  repeat and whose later rows do not keeps its ids and pays a lookup per text.
+  about one row in four, wherever they sit: three statuses with a text of its own in each of
+  the first 3,000 of 100k rows (data sorted with the free-text rows first) take 3.1 ms for the
+  first keystroke (6.4 ms in 2.2.0) and 0.4 ms for the next. A column whose first 2,048 rows
+  repeat one text and whose later rows are distinct gives its ids up too: 7.7 ms (9.1 ms in
+  2.2.0).
 - Any other column answers its first keystroke from one folded string per row, the fastest pass
   over cells that are not folded yet, and gets its ids afterwards. Making them within that
   keystroke looks every cell up in a map: over 100k rows of 20,000 texts it took 10.3 ms,

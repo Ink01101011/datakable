@@ -46,10 +46,10 @@ upgrade all of the ones you have installed.
   column answers its first keystroke from a folded string per row and gets its ids afterwards, in
   background work of the table between keystrokes (see
   [What you may notice](#what-you-may-notice)). So does a column that looks like one of few texts
-  in the 1,024 cells the table samples and holds many: the keystroke first looks at its first
-  2,048 rows, and with more than 512 distinct texts among them (one row in four) the column
-  gives its ids up (7.8 ms against 9.4 ms in 2.2.0 when every sampled cell holds one text and
-  the other 99,000 cells are distinct). A column where more than about three quarters of
+  in the 1,024 cells the table samples and holds many: the keystroke first looks at 2,048 rows
+  spread over the column, and with more than 512 distinct texts among them (one row in four)
+  the column gives its ids up (7.6 ms against 9.2 ms in 2.2.0 when every sampled cell holds one
+  text and the other 99,000 cells are distinct). A column where more than about three quarters of
   the rows hold a text of their own (e-mail addresses, names) keeps a folded string per row, as in
   2.2.0. The table estimates this from 1,024 sampled cells, so some columns from about half of
   the rows distinct keep their strings too: 5 % of random columns at 51 % distinct, 42 % at 70 %
