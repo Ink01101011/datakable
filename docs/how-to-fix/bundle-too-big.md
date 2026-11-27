@@ -26,10 +26,10 @@ which is not enforced: the entries with features are above it. In 2.3.0:
 | Import | Size | Limit (CI) | Spec target |
 |---|---|---|---|
 | `@datakable/core`: `createTable` | 14.81 KB | 15 KB | ≤ 15 KB |
-| `@datakable/core`: `createTable` + `columnFilters` + `sorting` + `pagination` | 26.06 KB | 26.25 KB | ≤ 24 KB |
-| `datakable`: `createTable` (default preset) | 30.60 KB | 30.75 KB | ≤ 27 KB |
-| `datakable/react`: `useDataTable` (default preset) | 32.29 KB | 32.5 KB | ≤ 28.5 KB |
-| `datakable/react`: `<DataTable />` (default preset) | 36.22 KB | 36.25 KB | ≤ 32.5 KB |
+| `@datakable/core`: `createTable` + `columnFilters` + `sorting` + `pagination` | 26.09 KB | 26.25 KB | ≤ 24 KB |
+| `datakable`: `createTable` (default preset) | 30.63 KB | 30.75 KB | ≤ 27 KB |
+| `datakable/react`: `useDataTable` (default preset) | 32.32 KB | 32.5 KB | ≤ 28.5 KB |
+| `datakable/react`: `<DataTable />` (default preset) | 36.24 KB | 36.25 KB | ≤ 32.5 KB |
 
 The dependencies add, gzip: 8.75 KB for search (ex-search 2.2.0's `ExSearch` and `Scorer`),
 0.72 KB for search typing (`kk-debounce`) and 2.90 KB for sorting (`exsorted`'s tim, radix and

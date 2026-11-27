@@ -29,11 +29,11 @@ next to them by `pnpm size`, not enforced; the entries with features are above t
 | Entry | Size | Limit (CI) | Spec target |
 | --- | --- | --- | --- |
 | `@datakable/core` `createTable` | 14.81 KB | 15 KB | ≤ 15 KB |
-| `@datakable/core` `createTable` + `columnFilters` + `sorting` + `pagination` | 26.06 KB | 26.25 KB | ≤ 24 KB |
-| `@datakable/core` the same + `search` | 30.30 KB | 30.5 KB | none |
-| `datakable` `createTable`, default preset | 30.60 KB | 30.75 KB | ≤ 27 KB |
-| `datakable/react` `useDataTable`, default preset + hook | 32.29 KB | 32.5 KB | ≤ 28.5 KB |
-| `datakable/react` `<DataTable />`, default preset + component | 36.22 KB | 36.25 KB | ≤ 32.5 KB |
+| `@datakable/core` `createTable` + `columnFilters` + `sorting` + `pagination` | 26.09 KB | 26.25 KB | ≤ 24 KB |
+| `@datakable/core` the same + `search` | 30.33 KB | 30.5 KB | none |
+| `datakable` `createTable`, default preset | 30.63 KB | 30.75 KB | ≤ 27 KB |
+| `datakable/react` `useDataTable`, default preset + hook | 32.32 KB | 32.5 KB | ≤ 28.5 KB |
+| `datakable/react` `<DataTable />`, default preset + component | 36.24 KB | 36.25 KB | ≤ 32.5 KB |
 
 The memory budget is checked at 100k rows in these combinations (`budgets/memory.budget.test.ts`,
 measured on the built packages in Node, production mode, with the default preset):
@@ -120,6 +120,10 @@ What changed in 2.3.0:
 
 - A sorted string column keeps 1, 2 or 4 bytes per row for its collation ranks (was 8) and no
   array of its distinct strings. A sort by one such column counts the ranks where they are.
+  Slower than 2.2.0 at 500,000 rows, and tracked for a later release: a sort by one string
+  column and then another runs as one task of 102.1 ms (84.3 ms in 2.2.0, over the 50 ms task
+  budget in both), and the longest slice of a re-sort after new data takes 29.6 ms (16.4 ms),
+  for the same time in all (medians of 11 processes; at 100k rows neither shows).
 - A `contains` filter keeps the folded text of its column's cells (lower case, NFC), so that a
   keystroke folds nothing, in one of two shapes. With ids, each row keeps an id (1 byte for up
   to 255 distinct texts, 2 up to 65,535, 4 above) into one folded string per distinct text, and
@@ -136,7 +140,9 @@ What changed in 2.3.0:
   row in four) the column gives its ids up, answers from a folded string per row and leaves the
   ids to the background work, as any other column does. With every sampled cell holding one
   text and the other 99,000 cells distinct, the first keystroke takes 7.6 ms (9.2 ms in
-  2.2.0); with the other cells holding
+  2.2.0), and speed wins over memory there: once the background work has run, the table holds
+  2.86 MB, where keeping the ids would hold 2.54 MB (6.58 MB in 2.2.0), and 6.51 MB until it
+  runs; with the other cells holding
   one of 20,000 texts, 7.4 ms (9.6 ms), and the next keystroke 0.8 ms (1.4 ms), as on
   any column whose ids come from the background work. A column of up to 512 texts keeps its
   ids whatever the order of its rows, and so does a column whose rare texts sit in at most
@@ -144,7 +150,10 @@ What changed in 2.3.0:
   the first 3,000 of 100k rows (data sorted with the free-text rows first) take 3.1 ms for the
   first keystroke (6.4 ms in 2.2.0) and 0.4 ms for the next. A column whose first 2,048 rows
   repeat one text and whose later rows are distinct gives its ids up too: 7.7 ms (9.1 ms in
-  2.2.0).
+  2.2.0), holding 2.91 MB once the work has run where keeping the ids would hold 2.52 MB
+  (6.53 MB in 2.2.0), and 6.46 MB until it runs. (Heap growth in Node over 100k rows from the
+  unfiltered table to three keystrokes; medians of 21 processes, and of 9 with the keystrokes
+  in one task for the readings before the work runs.)
 - Any other column answers its first keystroke from one folded string per row, the fastest pass
   over cells that are not folded yet, and gets its ids afterwards. Making them within that
   keystroke looks every cell up in a map: over 100k rows of 20,000 texts it took 10.3 ms,
