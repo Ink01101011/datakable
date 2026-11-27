@@ -228,7 +228,7 @@ function filterRows(
       } else n = apply(c, values, ctx.data, src, n, out)
       // `contains`, a string per row (also since this run, which gave its ids up): its ids
       // are made between runs.
-      const later = (c as Extract<Compiled, { kind: 'test' }>).later
+      const later = (c as Extract<Compiled, { kind: 'test' }>).later?.()
       if (later) (ctx as Idler)[IDLE]?.(keep as object, later)
       if (failures.count > 0) report(ctx, c, id, String((filter as RawFilter).type), index)
     } finally {

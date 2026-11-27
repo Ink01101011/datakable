@@ -5,6 +5,7 @@ import { IDLE_MS } from '../../pipeline/slice'
 import { createTable } from '../../table/create-table'
 import { createDeferred } from '../../table/ssr'
 import { columnFilters } from './index'
+import { compile } from './match'
 
 // R5 (2.3.0): a `contains` filter answers its first keystroke from one folded string per row,
 // the fastest pass over cells not folded yet, and the column gets its ids (one folded string per
@@ -1826,5 +1827,44 @@ describe('contains: background work that throws (R6 S5)', () => {
     expect(((f as Releasable)[PROBE] as () => { held: unknown[] })().held).toEqual([])
     await settle()
     expect(seen).toHaveLength(1)
+  })
+})
+
+// R8 U2: the compiled filter asked for its background work through an accessor (`get later()`,
+// read after the run). An object with an accessor cost the first keystroke of a column whose
+// first 7 to 10 % of rows are rare texts 0.5 to 0.7 ms at 100k rows (10 % rare and two other
+// texts: 4.4 ms against 3.7). The work is now a plain property, a function that the feature
+// calls after the run.
+describe('contains: the background work is a plain property, asked after the run (R8 U2)', () => {
+  const later = (c: unknown) => {
+    const d = Object.getOwnPropertyDescriptor(c, 'later')
+    expect(d && 'value' in d && !('get' in d)).toBe(true)
+    return d?.value as () => unknown
+  }
+
+  it('a string per row: the function gives the job, also when called after the run', () => {
+    const values = Array.from({ length: 4_096 }, (_, i) =>
+      i < 400 ? `User ${i} Xy` : `Common ${i % 2} Xy`,
+    )
+    const c = compile({ type: 'contains', value: 'u' }, values)
+    expect(typeof later(c)).toBe('function')
+    expect(typeof later(c)()).toBe('function')
+  })
+
+  it('a column with its ids: the function gives no job', () => {
+    const values = Array.from({ length: 4_096 }, (_, i) => `Common ${i % 3} Xy`)
+    const c = compile({ type: 'contains', value: 'u' }, values)
+    expect(later(c)()).toBeUndefined()
+  })
+
+  it('a run that gives its ids up: the function, called after it, gives the job', () => {
+    const values = misread(40_000, 1, 0).map((r) => r.c)
+    const c = compile({ type: 'contains', value: 'y 1' }, values)
+    // Before the run the column has its ids: no job yet.
+    expect(later(c)()).toBeUndefined()
+    if (c.kind !== 'test' || !c.run) throw new Error('not a contains run')
+    const rows = Uint32Array.from(values, (_, i) => i)
+    c.run(rows, rows.length, new Uint32Array(rows.length), () => false)
+    expect(typeof later(c)()).toBe('function')
   })
 })

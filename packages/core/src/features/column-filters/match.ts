@@ -30,8 +30,12 @@ export type Compiled =
       readonly expected: string
       /** `contains`, also when off: what the feature holds until its next run (folded cells). */
       readonly keep?: unknown
-      /** `contains`: background work for the table to start after the run ({@link toIds}). */
-      readonly later?: (() => Iterator<unknown, unknown, undefined>) | undefined
+      /**
+       * `contains`, asked after the run: background work for the table to start
+       * ({@link toIds}), if any. (A function, not an accessor: an object with a getter cost the
+       * first keystroke of a column of rare texts first 0.5 to 0.7 ms at 100k rows, R8 U2.)
+       */
+      readonly later?: () => (() => Iterator<unknown, unknown, undefined>) | undefined
       /**
        * `contains`: filters `rows[0..n)` into `out` itself and returns the count. A cell that is
        * not a string goes to `other` (true: it matches).
@@ -350,8 +354,11 @@ const atOnce =
     const texts = f.texts
     const ids = f.ids as Ids
     const look = new Set<string>()
-    // 32 blocks of 64 rows of the run, spread evenly over it (`j - b` is the first row of the
-    // block, an integer: no number here leaves the small integers), or all of its rows.
+    // 32 blocks of 64 rows of the run, spread evenly over it, or all of its rows. A block starts
+    // where `j` is a multiple of 64, at row `b + j` of the run, and reads up to `b + j + 63`, which
+    // is below `n`. (`(n - 64) * j` passes 2^31 from about 1.08M rows: harmless, it stays an exact
+    // integer as a double far beyond any length an array can have, and only the result, which is
+    // below `n`, is truncated by `| 0`.)
     for (let j = 0, m = Math.min(n, FIRST), b = 0; j < m; j++) {
       if (n > m && !(j & 63)) b = (((n - 64) * j) / m - j) | 0
       const r = rows[b + j] as number
@@ -452,10 +459,8 @@ function contains(fv: unknown, values: ColumnValues): Compiled {
     kind: 'test',
     expected: 'string',
     keep: f,
-    // (Read after the run: one that gave its ids up has a string per row by then.)
-    get later() {
-      return f.ids || f.to === 0 ? undefined : () => toIds(f, values, needle)
-    },
+    // (Called after the run: one that gave its ids up has a string per row by then.)
+    later: () => (f.ids || f.to === 0 ? undefined : () => toIds(f, values, needle)),
     // A whole cell that is not a string, or an element of an array cell.
     test: (e) => (typeof e !== 'string' ? BAD : fold(e).includes(needle) ? MATCH : NO),
     // Two loops, each small: V8 compiles a small hot loop within a keystroke or two (the two
