@@ -193,7 +193,11 @@ two shapes:
   string per row and gets its ids afterwards, as background work of the table between
   keystrokes: the work changes no result, and stops when the filter is cleared or replaced, when
   the data changes and at `destroy()`. It runs in Node too, on timers that keep no process alive;
-  a table rendered on the server by `useDataTable` or `<DataTable />` starts none.
+  a table rendered on the server by `useDataTable` or `<DataTable />` starts none. The work
+  calls none of your code. If it ever throws (a bug in DataKable, or an allocation that fails),
+  the column keeps its folded strings, no result changes, the work is not started again for
+  that data, and development reports it once per table as
+  [`DK_INTERNAL`](../how-to-fix/errors.md#dk_internal).
 - **A column where more than about three quarters of the rows hold a text of their own** (e-mail
   addresses, names) keeps a folded string per row, as before 2.3.0: there, ids would make no
   keystroke faster.

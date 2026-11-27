@@ -43,7 +43,7 @@ Each point is checked by a test, a budget or a script in this repository.
 - **A bundle size that cannot creep.** Each entry point has a gzip size limit that CI enforces
   ([`scripts/size-limits.mjs`](scripts/size-limits.mjs)); raising one needs a stated reason. In
   2.3.0, without React and the dependencies: 14.81 KB for `createTable` from `@datakable/core`,
-  36.02 KB for `<DataTable />` with every feature
+  36.22 KB for `<DataTable />` with every feature
   ([all entries](docs/how-to-use/performance.md#budgets)).
 - **Exact results.** What the table caches between keystrokes and data versions (search scores
   and words, collation ranks, `contains` folds) is tested against a table computed from scratch,

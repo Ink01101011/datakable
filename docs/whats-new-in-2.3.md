@@ -31,7 +31,7 @@ upgrade all of the ones you have installed.
   names the other way takes 1.0 ms instead of 4.5 ms in 2.2.0.
 - **Typing into a `contains` filter.** A column whose texts repeat matches each distinct text once
   per keystroke instead of each row, so the keystrokes after the first are faster than in 2.2.0.
-  The first keystroke is faster too on the columns measured, except in the three cases listed
+  The first keystroke is faster too on the columns measured, except in the two cases listed
   under [What you may notice](#what-you-may-notice).
 
 ## What keeps less memory
@@ -45,7 +45,11 @@ upgrade all of the ones you have installed.
   of 5.40 MB. A column of few distinct texts gets its ids within the first keystroke. Any other
   column answers its first keystroke from a folded string per row and gets its ids afterwards, in
   background work of the table between keystrokes (see
-  [What you may notice](#what-you-may-notice)). A column where more than about three quarters of
+  [What you may notice](#what-you-may-notice)). So does a column that looks like one of few texts
+  in the 1,024 cells the table samples and holds many: the keystroke first looks at its first
+  2,048 rows, and with more than 512 distinct texts among them (one row in four) the column
+  gives its ids up (7.8 ms against 9.4 ms in 2.2.0 when every sampled cell holds one text and
+  the other 99,000 cells are distinct). A column where more than about three quarters of
   the rows hold a text of their own (e-mail addresses, names) keeps a folded string per row, as in
   2.2.0. The table estimates this from 1,024 sampled cells, so some columns from about half of
   the rows distinct keep their strings too: 5 % of random columns at 51 % distinct, 42 % at 70 %
@@ -109,16 +113,16 @@ move the work to the server ([Server mode](how-to-use/server-mode.md)).
   than afterwards. The work also runs
   in Node, on timers that keep no process alive; a table that `useDataTable` or `<DataTable />`
   renders on the server starts none, so a server render leaves no timer behind. A test that
-  asserts there is no pending timer after a `contains` keystroke will see one.
-- **Three cases where a `contains` keystroke is not faster than in 2.2.0:**
+  asserts there is no pending timer after a `contains` keystroke will see one. The work calls
+  none of your code; if it ever throws (a bug in DataKable, or an allocation that fails), the
+  column keeps its folded strings, no result changes, and development reports it once per table
+  as [`DK_INTERNAL`](how-to-fix/errors.md#dk_internal).
+- **Two cases where a `contains` keystroke is not faster than in 2.2.0:**
   - the first keystroke over a few values when each row holds a string of its own, as rows parsed
     from JSON do: 6.2 ms for six values over 100k rows, as in 2.2.0;
   - a filter typed back after a garbage collection folds its column again, because a cleared
     filter now lets go of its folded cells: 3.9 ms for 100k distinct texts, where 2.2.0 kept them
-    and took 1.0 ms. Typed back before a collection, it finds them and takes 0.7 ms;
-  - a column that the 1,024 sampled cells show as one of few texts when it holds many: 16.5 ms
-    against 9.5 ms when every sampled cell holds one text and the other 99,000 cells are
-    distinct.
+    and took 1.0 ms. Typed back before a collection, it finds them and takes 0.7 ms.
 
 ## The numbers
 

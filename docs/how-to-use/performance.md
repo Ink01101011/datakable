@@ -29,11 +29,11 @@ next to them by `pnpm size`, not enforced; the entries with features are above t
 | Entry | Size | Limit (CI) | Spec target |
 | --- | --- | --- | --- |
 | `@datakable/core` `createTable` | 14.81 KB | 15 KB | ≤ 15 KB |
-| `@datakable/core` `createTable` + `columnFilters` + `sorting` + `pagination` | 25.88 KB | 26 KB | ≤ 24 KB |
-| `@datakable/core` the same + `search` | 30.11 KB | 30.25 KB | none |
-| `datakable` `createTable`, default preset | 30.41 KB | 30.5 KB | ≤ 27 KB |
-| `datakable/react` `useDataTable`, default preset + hook | 32.10 KB | 32.25 KB | ≤ 28.5 KB |
-| `datakable/react` `<DataTable />`, default preset + component | 36.02 KB | 36.25 KB | ≤ 32.5 KB |
+| `@datakable/core` `createTable` + `columnFilters` + `sorting` + `pagination` | 26.06 KB | 26.25 KB | ≤ 24 KB |
+| `@datakable/core` the same + `search` | 30.30 KB | 30.5 KB | none |
+| `datakable` `createTable`, default preset | 30.60 KB | 30.75 KB | ≤ 27 KB |
+| `datakable/react` `useDataTable`, default preset + hook | 32.29 KB | 32.5 KB | ≤ 28.5 KB |
+| `datakable/react` `<DataTable />`, default preset + component | 36.22 KB | 36.25 KB | ≤ 32.5 KB |
 
 The memory budget is checked at 100k rows in these combinations (`budgets/memory.budget.test.ts`,
 measured on the built packages in Node, production mode, with the default preset):
@@ -131,8 +131,16 @@ What changed in 2.3.0:
   rows; when each row holds a string of its own (data parsed from JSON), the lookups cost what
   folding saved and the first keystroke takes as long as in 2.2.0 (6.2 ms in both), the next
   0.5 ms against 1.4 ms. If the 1,024 cells show few texts in a column that
-  holds many, the first keystroke pays a lookup per text: 16.5 ms against 9.5 ms in 2.2.0
-  when every sampled cell holds one text and the other 99,000 cells are distinct.
+  holds many, the keystroke finds out before it filters: it looks at its first 2,048 rows, and
+  with more than 512 distinct texts among them (one row in four) the column gives its ids up,
+  answers from a folded string per row and leaves the ids to the background work, as any
+  other column does. With every sampled cell holding one text and the other 99,000 cells
+  distinct, the first keystroke takes 7.8 ms (9.4 ms in 2.2.0); with the other cells holding
+  one of 20,000 texts, 7.4 ms (9.6 ms), and the next keystroke 0.8 ms (1.4 ms), as on
+  any column whose ids come from the background work. A column of up to 512 texts keeps its
+  ids whatever the order of its rows, and so does a column whose rare texts sit in at most
+  one row in four. The keystroke looks at those rows only: a column whose first 2,048 rows
+  repeat and whose later rows do not keeps its ids and pays a lookup per text.
 - Any other column answers its first keystroke from one folded string per row, the fastest pass
   over cells that are not folded yet, and gets its ids afterwards. Making them within that
   keystroke looks every cell up in a map: over 100k rows of 20,000 texts it took 10.3 ms,
