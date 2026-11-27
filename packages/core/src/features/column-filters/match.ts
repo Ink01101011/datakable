@@ -239,16 +239,24 @@ type Run = NonNullable<Extract<Compiled, { kind: 'test' }>['run']>
 
 /**
  * Before a run over a column with ids that may meet rows without one, {@link atOnce} looks at
- * the first {@link FIRST} of its rows: more than {@link BAIL} distinct texts among those
- * without an id (one row in four), and the column gives its ids up. The sample ({@link begin})
- * misread it, and a lookup and a new id per row cost more than a string per row (R6 S1). Up to
- * 512 texts (8 × {@link FEW}) a column keeps its ids whatever the order of its rows. One row in
- * four is four times what the sample allows (64 texts in 1,024 cells): a column of a few
- * frequent values with rare texts in 3 to 5 % of its rows keeps its ids, with which its
- * keystrokes are faster (three values and 3,031 rare texts over 100k rows parsed from JSON:
- * 3.9, 0.5 and 0.4 ms; given up at 256 ids and made afterwards, 5.6, 0.9 and 0.5 ms). The
- * look costs a column that keeps its ids nothing measurable once its code has run (2,048
- * rows; with 4,096, 0.1 ms) and 0.1 ms the first time in a process.
+ * {@link FIRST} of its rows, 32 blocks of 64 spread over the run: more than {@link BAIL}
+ * distinct texts among those without an id (one row in four), and the column gives its ids up.
+ * The sample
+ * ({@link begin}) misread it, and a lookup and a new id per row cost more than a string per row
+ * (R6 S1). Up to 512 texts (8 × {@link FEW}) a column keeps its ids whatever the order of its
+ * rows. One row in four is four times what the sample allows (64 texts in 1,024 cells): a
+ * column of a few frequent values with rare texts in 3 to 5 % of its rows keeps its ids, with
+ * which its keystrokes are faster (three values and 3,031 rare texts over 100k rows parsed from
+ * JSON: 3.9, 0.5 and 0.4 ms; given up at 256 ids and made afterwards, 5.6, 0.9 and 0.5 ms).
+ * Spread, not the first rows (R7 T1): rare texts that sit together, as in data sorted with the
+ * free-text rows first, are about as many among the rows looked at as in the run, so where they
+ * sit does not decide (they were all the first rows of such a column, which gave its ids up),
+ * and a column whose first rows repeat one text is not taken for one of few texts (R7 T2). In
+ * blocks of rows next to each other: single rows evenly spaced stepped in phase with a column
+ * whose every 50th row is a text of its own (at 102,400 rows), saw only those and gave the ids
+ * up; and single rows at pseudo-random positions cost the first keystroke more than blocks do
+ * (100k rows, 3,000 texts of their own in the middle rows, the others one of two texts built
+ * per row: 6.45 ms, against 5.91 in blocks and 5.88 with no look, the ids kept each time).
  */
 const FIRST = 2048
 const BAIL = 512
@@ -330,11 +338,11 @@ const byIds =
 
 /**
  * A keystroke's run over a column with ids that may meet rows without one (no run has read
- * every row yet, {@link Folds.all}). It first looks at the texts of those of its first
- * {@link FIRST} rows that have no id. Few: the run is {@link byIds}. More than {@link BAIL}: the column
- * goes to a string per row, those of the ids made so far included (no text is folded twice),
- * the run is {@link byRow}, and the column gets its ids as any other does ({@link toIds},
- * offered after this run).
+ * every row yet, {@link Folds.all}). It first looks at the texts of those of {@link FIRST} of
+ * its rows, in blocks spread over the run, that have no id. Few: the run is {@link byIds}. More than
+ * {@link BAIL}: the column goes to a string per row, those of the ids made so far included (no
+ * text is folded twice), the run is {@link byRow}, and the column gets its ids as any other
+ * does ({@link toIds}, offered after this run).
  */
 const atOnce =
   (f: Folds, values: ColumnValues, needle: string): Run =>
@@ -342,8 +350,11 @@ const atOnce =
     const texts = f.texts
     const ids = f.ids as Ids
     const look = new Set<string>()
-    for (let j = 0, m = Math.min(n, FIRST); j < m; j++) {
-      const r = rows[j] as number
+    // 32 blocks of 64 rows of the run, spread evenly over it (`j - b` is the first row of the
+    // block, an integer: no number here leaves the small integers), or all of its rows.
+    for (let j = 0, m = Math.min(n, FIRST), b = 0; j < m; j++) {
+      if (n > m && !(j & 63)) b = (((n - 64) * j) / m - j) | 0
+      const r = rows[b + j] as number
       if (!ids[r]) {
         const v = values[r]
         if (typeof v === 'string') look.add(v)
