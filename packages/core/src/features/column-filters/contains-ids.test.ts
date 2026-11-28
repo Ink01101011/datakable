@@ -1201,7 +1201,8 @@ describe('contains: rare texts together at the start, middle or end keep the ids
     }))
   }
 
-  const keeps = (data: R[]) => {
+  /** `two`: ids of two bytes, as the sample estimates more than 255 texts (FIX10). */
+  const keeps = (data: R[], two?: boolean) => {
     expect(read(data)).toBeLessThanOrEqual(64)
     const distinct = new Set(data.map((r) => r.c)).size
     const { t, held } = probed(data)
@@ -1213,7 +1214,7 @@ describe('contains: rare texts together at the start, middle or end keep the ids
     // Each text once, and the needle.
     expect(first).toBe(distinct + 1)
     const f = held()[0] as Shape
-    expect(f.ids).toBeInstanceOf(distinct > 255 ? Uint16Array : Uint8Array)
+    expect(f.ids).toBeInstanceOf((two ?? distinct > 255) ? Uint16Array : Uint8Array)
     expect(f.texts).toHaveLength(distinct + 1)
     expect(f.all).toBe(true)
     // No background work: nothing is left to make.
@@ -1233,7 +1234,10 @@ describe('contains: rare texts together at the start, middle or end keep the ids
     for (const k of [1, 2, 8]) {
       for (const pool of [0, 240]) {
         it(`1,200 rows of ${pool ? 'one of 240 rare texts' : 'a text of their own'} together at the ${at}, the others one of ${k} text${k > 1 ? 's' : ''}: the ids at once, one fold per text`, () => {
-          keeps(clustered(40_000, 1_200, at, k, pool))
+          // 240 + k texts would fit one byte, but the sample reads most of the rare ones once,
+          // as it would texts of their own: it estimates more than 255 texts and the ids start
+          // at two bytes (FIX10), a byte per row more than the texts need.
+          keeps(clustered(40_000, 1_200, at, k, pool), pool > 0 || undefined)
         })
       }
     }
@@ -1283,6 +1287,69 @@ describe('contains: rare texts together at the start, middle or end keep the ids
       vi.restoreAllMocks()
       vi.clearAllTimers()
     }
+  })
+})
+
+// FIX10 (2.3.0): a column of few texts (at most 64 read by the sample) whose rare texts sit
+// late in its rows met its 256th text late in the run, and its ids went from one byte to two
+// there; on Node 22 (V8 12.4) the run's compiled loop was thrown away and the next keystroke
+// compiled it again: 100k rows, 3,000 texts of their own in the last rows, 2.0 ms against 1.2 to
+// 1.45 in 2.2.0. The sample now decides the width when it gives the ids at once: two bytes from
+// the start when the texts it read once stand for more than 255 texts in the column.
+describe('contains: the sample decides the width of ids made at once (FIX10)', () => {
+  const made = (values: unknown[]) => {
+    const c = compile({ type: 'contains', value: 'y 1' }, values)
+    if (c.kind !== 'test' || !c.run) throw new Error('not a contains run')
+    const f = c.keep as Shape
+    const before = f.ids
+    const rows = Uint32Array.from(values, (_, i) => i)
+    c.run(rows, rows.length, new Uint32Array(rows.length), () => false)
+    return { before, after: f.ids, f }
+  }
+
+  it('3,000 texts of their own in the last rows of 100k, the others one of three: two bytes before the run, kept', () => {
+    const st = ['Active', 'Inactive', 'Pending']
+    const values = Array.from({ length: 100_000 }, (_, i) =>
+      i >= 97_000 ? `User${i}@Example.com Xy 1` : (st[i % 3] as string),
+    )
+    const { before, after, f } = made(values)
+    expect(before).toBeInstanceOf(Uint16Array)
+    // Not widened during the run: the same array.
+    expect(after).toBe(before)
+    expect(f.texts).toHaveLength(3_000 + 3 + 1)
+  })
+
+  it('240 rare texts together at the end of 40,000 rows: two bytes before the run', () => {
+    const next = rng(5)
+    const values = Array.from({ length: 40_000 }, (_, i) =>
+      i >= 38_800 ? `Rare ${Math.floor(next() * 240)} Xy` : `Common ${i % 2} Xy`,
+    )
+    const { before, after } = made(values)
+    expect(before).toBeInstanceOf(Uint16Array)
+    expect(after).toBe(before)
+  })
+
+  it('six cities: one byte, before and after the run', () => {
+    const cities = ['Bangkok', 'Paris', 'Tokyo', 'Lima', 'Oslo', 'Cairo']
+    const values = Array.from({ length: 100_000 }, (_, i) => cities[i % 6] as string)
+    const { before, after } = made(values)
+    expect(before).toBeInstanceOf(Uint8Array)
+    expect(after).toBe(before)
+  })
+
+  it('a few rare texts the sample does not read: one byte, widened by the run past 255 texts', () => {
+    // 300 texts of their own in the first rows, none of them at a row the sample reads.
+    const rows = sampled(40_000)
+    const own: number[] = []
+    for (let i = 0; own.length < 300; i++) if (!rows.has(i)) own.push(i)
+    const set = new Set(own)
+    const values = Array.from({ length: 40_000 }, (_, i) =>
+      set.has(i) ? `User ${i} Xy` : `Common ${i % 2} Xy`,
+    )
+    const { before, after, f } = made(values)
+    expect(before).toBeInstanceOf(Uint8Array)
+    expect(after).toBeInstanceOf(Uint16Array)
+    expect(f.texts).toHaveLength(300 + 2 + 1)
   })
 })
 

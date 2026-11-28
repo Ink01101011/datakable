@@ -109,9 +109,13 @@ interface Folds {
   to?: (Folds & { seen: Map<string, number>; r: number }) | 0 | undefined
 }
 
-/** One byte per row up to 255 texts, two up to 65,535. */
+/** One byte per row up to 255 texts, two up to 65,535 (or from the start, {@link begin}). */
 const wide = (ids: Ids, id: number): Ids =>
-  id === 256 ? new Uint16Array(ids) : id === 65_536 ? new Uint32Array(ids) : ids
+  id === 256 && ids.BYTES_PER_ELEMENT === 1
+    ? new Uint16Array(ids)
+    : id === 65_536
+      ? new Uint32Array(ids)
+      : ids
 
 /**
  * Folded cells per column-values array: the column cache returns the same array for the same data
@@ -177,8 +181,14 @@ const MOST = 0.75
  * golden-ratio spaced rows step in phase with a periodic column and see no repeat; a text read
  * again at the row it was first read at is no repeat) and returns the shape that the column's
  * folded cells start in ({@link Folds}):
- * - `true`, at most {@link FEW} texts read: ids at once (their lookups are few and cheap; a
- *   run that finds many texts all the same gives the ids up, {@link atOnce});
+ * - `1` or `2`, at most {@link FEW} texts read: ids at once (their lookups are few and cheap; a
+ *   run that finds many texts all the same gives the ids up, {@link atOnce}), of two bytes when
+ *   the texts read once stand for more than 255 texts in the column (as the estimate below, each
+ *   rare row a text of its own), else of one. (FIX10: widened from one byte to two in the run,
+ *   at the column's 256th text, the run's compiled loop was thrown away on Node 22 and compiled
+ *   again by the next keystroke: 100k rows, 3,000 texts of their own in the last rows, 2.0 ms
+ *   against 1.2 to 1.45 in 2.2.0. A column of a few hundred rare texts that the sample reads
+ *   once each keeps a byte per row more than its texts need.)
  * - else a string per row, with the text read most often if it holds at least an eighth of the
  *   cells (its rows then share one string; finding them is a pass over the column, 0.7 to
  *   1.5 ms at 100k rows, which a rarer text does not repay in folds saved) and whether the
@@ -195,7 +205,7 @@ const MOST = 0.75
  * values among distinct ones fill the "twice" count), it is counted exactly by {@link toIds}:
  * the estimate decides no keystroke's speed.
  */
-function begin(values: ColumnValues): true | [top: string | undefined, distinct: boolean] {
+function begin(values: ColumnValues): 1 | 2 | [top: string | undefined, distinct: boolean] {
   const n = values.length
   /** Per text: the row it was read at (once), or minus the number of rows (-2, -3, ...). */
   const at = new Map<string, number>()
@@ -220,13 +230,13 @@ function begin(values: ColumnValues): true | [top: string | undefined, distinct:
       }
     }
   }
-  if (at.size <= FEW) return true
   let once = 0
   let twice = 0
   for (const c of at.values()) {
     if (c >= 0) once++
     else if (c > -3) twice++
   }
+  if (at.size <= FEW) return (n * once) / cells + at.size - once > 255 ? 2 : 1
   // The rows of rare texts, and how many texts they hold.
   const rare = (n * once) / cells
   const pool = (once * once) / (2 * twice)
@@ -438,8 +448,10 @@ function contains(fv: unknown, values: ColumnValues): Compiled {
   let f = was as Folds
   if (!was) {
     const shape = begin(values)
-    if (shape === true) f = { ids: new Uint8Array(values.length), texts: [undefined] }
-    else {
+    if (typeof shape === 'number') {
+      const n = values.length
+      f = { ids: shape > 1 ? new Uint16Array(n) : new Uint8Array(n), texts: [undefined] }
+    } else {
       f = { texts: new Array<string | undefined>(values.length) }
       if (shape[1]) f.to = 0
       // The rows of a frequent text (an empty one too) share its folded string, and the loop
