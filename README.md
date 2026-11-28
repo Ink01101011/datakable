@@ -157,6 +157,11 @@ pnpm lint          # biome
 pnpm check:pkg     # publint --strict + are-the-types-wrong + catalog + consumer type check
 ```
 
+The gate runs locally, not on GitHub: `pnpm ci:local` runs every check CI ran (install, lint,
+build, typecheck, test, check:pkg, check:catalog, check:budgets, audit, and the packed tarballs on
+Node 18) and refuses a Node other than the one in `.nvmrc`. Budgets differ between V8 versions, so
+run it on that Node. The CI workflow is kept, started by hand only (Actions → CI → Run workflow).
+
 ## Conventions
 
 - **Build**: tsup, `format: ['esm','cjs']`, `exports` map with per-condition `types`, `sideEffects: false` (except `messages`).
