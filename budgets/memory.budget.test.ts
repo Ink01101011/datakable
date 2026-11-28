@@ -220,11 +220,13 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
   // #136: ex-search 2.2 keys a Map by the texts of a key whose texts repeat (its dictionaries), and
   // V8 then internalizes equal strings: the data itself shrinks while the table is built. A scenario
   // over such data internalizes its strings before the first reading, so the reading is what the
-  // table keeps, not the data shrinking.
+  // table keeps, not the data shrinking. A property key, not a `Map` key (FIX9): Node 26 (V8 14.6)
+  // internalizes a `Map` key, Node 22 (V8 12.4, the CI's Node) hashes a concatenated one as it is,
+  // so the data stayed concatenated there and grew while the table folded and tokenized it: (g)
+  // read 5.28 MB on Node 22 against 4.41 on Node 26, 4.44 with a property key.
   const internalized = <D extends object>(data: D[]) => {
-    const seen = new Map<string, number>()
-    for (const r of data)
-      for (const v of Object.values(r)) if (typeof v === 'string') seen.set(v, 1)
+    const seen: Record<string, number> = {}
+    for (const r of data) for (const v of Object.values(r)) if (typeof v === 'string') seen[v] = 1
     return data
   }
 

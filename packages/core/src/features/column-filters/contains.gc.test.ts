@@ -57,13 +57,15 @@ type R = { id: number; c: string }
 
 /**
  * 100k rows over `d` mixed-case texts (folding makes a new string), in a spread order. The texts
- * are flattened first (a `Map` key): folding a concatenated string flattens it, and that growth of
- * the data would be read as the table's.
+ * are internalized first (a property key): folding a concatenated string flattens it, 8 bytes more
+ * per text that would be read as the table's. (A `Map` key did that on Node 26 only: V8 12.4, in
+ * Node 22, hashes a concatenated key as it is, and a cleared filter over 100k texts read 0.78 MB
+ * more there, the data's growth. A property key internalizes the text from Node 20 on.)
  */
 function rows(d: number): R[] {
   const texts = Array.from({ length: d }, (_, i) => `City ${i} XyXyXyXyXy`)
-  const flat = new Map<string, number>()
-  for (const s of texts) flat.set(s, 1)
+  const flat: Record<string, number> = {}
+  for (const s of texts) flat[s] = 1
   return Array.from({ length: N }, (_, i) => ({ id: i, c: texts[(i * 7919) % d] as string }))
 }
 
@@ -272,6 +274,11 @@ describe('contains memory at 100k rows (R2 N4, N5)', () => {
       if (least === 1) expect(again).toBe(1)
       else expect(again).toBeGreaterThanOrEqual(least)
     }
+    // Typed back, `cleared` and `replaced` have a string per row again and background work to
+    // make their ids, which keeps each table and its data until it ends. Not left to the next
+    // test: their 10 MB were let go during its readings (40 ms into it here; on a slow CI runner
+    // during its baseline reading, which then read -10.21 MB).
+    for (const r of [base, cleared, replaced, emptied]) r.t.destroy()
   })
 
   it('cleared before its ids are made, or its table destroyed: nothing keeps the strings, at once (R5)', async () => {
