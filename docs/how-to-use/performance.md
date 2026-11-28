@@ -8,7 +8,11 @@ references, pagination or server mode for large data, and imports that bundle on
 ## Budgets
 
 These are acceptance targets of the [design spec](../superpowers/specs/2026-10-12-core-api-design.md)
-(§9.3), checked by `pnpm check:budgets` against the built packages in production mode. CI fails on
+(§9.3), checked by `pnpm check:budgets` against the built packages in production mode. Every
+memory and timing figure on this page is measured on Node 22, the Node of CI (`.nvmrc`); other
+Node versions ship other V8 versions, which keep strings and compile loops differently, so their
+readings differ (on Node 26, for example, a string used as a `Map` key is shared with every equal
+string, and data then shrinks while the table is built). CI fails on
 the memory and batch budgets and on the size limits below; the two timing budgets fail the release
 gate, run on the maintainer's machine, while shared CI runners (several times slower and noisy)
 print them without failing.
@@ -29,46 +33,46 @@ next to them by `pnpm size`, not enforced; the entries with features are above t
 | Entry | Size | Limit (CI) | Spec target |
 | --- | --- | --- | --- |
 | `@datakable/core` `createTable` | 14.81 KB | 15 KB | ≤ 15 KB |
-| `@datakable/core` `createTable` + `columnFilters` + `sorting` + `pagination` | 26.09 KB | 26.25 KB | ≤ 24 KB |
-| `@datakable/core` the same + `search` | 30.33 KB | 30.5 KB | none |
-| `datakable` `createTable`, default preset | 30.63 KB | 30.75 KB | ≤ 27 KB |
-| `datakable/react` `useDataTable`, default preset + hook | 32.32 KB | 32.5 KB | ≤ 28.5 KB |
-| `datakable/react` `<DataTable />`, default preset + component | 36.24 KB | 36.25 KB | ≤ 32.5 KB |
+| `@datakable/core` `createTable` + `columnFilters` + `sorting` + `pagination` | 26.14 KB | 26.25 KB | ≤ 24 KB |
+| `@datakable/core` the same + `search` | 30.38 KB | 30.5 KB | none |
+| `datakable` `createTable`, default preset | 30.67 KB | 30.75 KB | ≤ 27 KB |
+| `datakable/react` `useDataTable`, default preset + hook | 32.37 KB | 32.5 KB | ≤ 28.5 KB |
+| `datakable/react` `<DataTable />`, default preset + component | 36.29 KB | 36.5 KB | ≤ 32.5 KB |
 
 The memory budget is checked at 100k rows in these combinations (`budgets/memory.budget.test.ts`,
 measured on the built packages in Node, production mode, with the default preset):
 
 | Scenario (100k rows) | Measured |
 | --- | --- |
-| Filter + sort, paginated / unpaginated (90k visible rows) | 1.92 / 1.91 MB |
-| Filter + sort + a client search: a query with spaces / a one-word query | 2.71 / 3.79 MB |
+| Filter + sort, paginated / unpaginated (90k visible rows) | 1.93 / 1.93 MB |
+| Filter + sort + a client search: a query with spaces / a one-word query | 2.70 / 3.82 MB |
 | The same one-word query above `fuzzyMaxRows` (no word index) | 2.61 MB |
 | Sort by a string column (100k distinct strings) / by one string column, then another (no filter, no query) | 1.95 / 2.90 MB |
-| Zero-config 10-column table: a search / a one-word search | 2.33 / 2.81 MB |
-| Zero-config 10-column table, filter + sort by a number column + one one-word query | 4.62 MB |
-| Zero-config 10-column table, filter + sort by a number column + two broad one-word keystrokes / sort only | 3.88 / 3.61 MB |
-| The same plus one 30-word column, filter + sort by a number column + two one-word keystrokes | 3.78 MB |
-| Zero-config 10-column table, range and `contains` filters + sort by a number column + two one-word keystrokes | 4.41 MB |
-| One column of 30 / 100 words per cell, one-word queries | 2.06 / 2.43 MB |
-| Filter + sort by a number column + one-word queries over 4 columns of two- or three-word text, a broad / a selective query | 3.72 / 3.38 MB |
-| The same over one 30-word column, a broad / a selective query | 3.71 / 3.25 MB |
-| The same, data internalized first: 4 columns, a broad / a selective / a query with spaces; one 30-word column | 3.69 / 3.35 / 2.93; 3.73 MB |
-| The same, data internalized first, over name / city / status columns: one-word queries / queries with spaces | 3.24 / 3.27 MB |
+| Zero-config 10-column table: a search / a one-word search | 2.35 / 2.94 MB |
+| Zero-config 10-column table, filter + sort by a number column + one one-word query | 4.73 MB |
+| Zero-config 10-column table, filter + sort by a number column + two broad one-word keystrokes / sort only | 3.90 / 3.64 MB |
+| The same plus one 30-word column, filter + sort by a number column + two one-word keystrokes | 3.81 MB |
+| Zero-config 10-column table, range and `contains` filters + sort by a number column + two one-word keystrokes | 4.44 MB |
+| One column of 30 / 100 words per cell, one-word queries | 2.07 / 2.48 MB |
+| Filter + sort by a number column + one-word queries over 4 columns of two- or three-word text, a broad / a selective query | 3.75 / 3.41 MB |
+| The same over one 30-word column, a broad / a selective query | 3.74 / 3.27 MB |
+| The same, data internalized first: 4 columns, a broad / a selective / a query with spaces; one 30-word column | 3.71 / 3.38 / 2.95; 3.75 MB |
+| The same, data internalized first, over name / city / status columns: one-word queries / queries with spaces | 3.28 / 3.29 MB |
 
 The readings are taken with warm code: each scenario runs five times on its own data of the same
 shape and size before the reading, then once on 64 rows, and those tables are released first. A
 reading is what the table keeps, not the one-time cost of compiling the library's code and
-building its module state, which a page pays once whatever the table holds: 0.44 to 1.13 MB for a
+building its module state, which a page pays once whatever the table holds: 0.44 to 1.08 MB for a
 scenario run on its own (the harness fails a scenario whose warm-up leaves more than 1.25 MB), and
-0.51 MB for the first table of a process, built on 64 rows and destroyed
+0.48 MB for the first table of a process, built on 64 rows and destroyed
 (`budgets/first-table.budget.test.ts`, limit 0.75 MB). The same file then builds and destroys a
-table of 100k rows and one of 200k rows, each on data of its own: they leave 0.29 to 0.35 MB and
-0.06 to 0.13 MB (in repeated runs; limits 0.5 and 0.25 MB), so state that grows with the largest data a
+table of 100k rows and one of 200k rows, each on data of its own: they leave 0.37 MB and
+0.09 MB (in 5 runs; limits 0.5 and 0.25 MB), so state that grows with the largest data a
 page has shown cannot go unnoticed. The run on 64 rows makes a reading count
 what only the most recent table keeps. V8 is told to keep the bytecode of functions that have not
 run for a while (`--no-flush-bytecode`), so that a reading cannot depend on how many collections
 the earlier scenarios forced. A scenario run on its own and the same scenario run after the others
-in the file agree within 0.09 MB (3 runs each, for every scenario in the table and the three below).
+in the file agree within 0.11 MB (3 runs each, for every scenario in the table and the three below).
 No reading waits for background work: the `contains` filters of these scenarios are over six
 cities, a column that gets its ids within its first keystroke (see "What changed" below).
 
@@ -76,7 +80,7 @@ The readings marked "data internalized first" are taken on data whose strings we
 first, so that they show what the table keeps, not the data shrinking while the table is built
 (V8 shares equal strings once ex-search keys a map by them). Data that arrives as parsed JSON is
 not internalized, and reads higher: for the zero-config 10-column table with filter, sort and two
-broad keystrokes, 4.74 MB instead of 4.05 MB in the same measurement outside the budget harness
+broad keystrokes, 4.81 MB instead of 3.97 MB in the same measurement outside the budget harness
 (warm code, 2 fresh processes each).
 
 Not held to 5 MB yet (#135), two kinds of combination.
@@ -87,13 +91,13 @@ over the zero-config 10-column table, 100k rows, data internalized first:
 
 | Combination (100k rows) | Measured |
 | --- | --- |
-| Range filter + sort by a string column of 100k distinct values + a one-word query | 5.01 MB |
-| Range and `contains` filters + sort by a string column of 100k distinct values + two keystrokes | 5.55 MB |
-| Range and `contains` filters + a sort by two string columns + a one-word query | 5.65 MB |
+| Range filter + sort by a string column of 100k distinct values + a one-word query | 5.03 MB |
+| Range and `contains` filters + sort by a string column of 100k distinct values + two keystrokes | 5.60 MB |
+| Range and `contains` filters + a sort by two string columns + a one-word query | 5.67 MB |
 
-Outside the harness (warm code, 2 fresh processes each) the same combinations read 5.14, 5.68
-and 5.75 MB with data internalized first, and 5.91, 6.47 and 6.54 MB with data that is not; in
-2.2.0 they read 6.35, 10.28 and 10.72 MB (data internalized first).
+Outside the harness (warm code, 2 fresh processes each) the same combinations read 5.13, 5.65
+and 5.73 MB with data internalized first, and 5.99, 6.49 and 6.57 MB with data that is not; in
+2.2.0 they read 6.37, 10.29 and 10.73 MB (data internalized first).
 
 A `contains` filter over a column of many distinct texts that differ from their lower case (each
 folded text is then a string of its own), together with a query and a sort. The enforced scenario
@@ -102,77 +106,89 @@ filter, a sort by a number column and two one-word keystrokes, 100k rows:
 
 | The `contains` filter is over | Measured | In 2.2.0 |
 | --- | --- | --- |
-| 5,000 distinct mixed-case texts | 4.63 MB | 8.21 MB |
-| 40,000 distinct mixed-case texts | 6.34 MB | 8.28 MB |
-| 65,000 distinct mixed-case texts | 7.43 MB | 8.13 MB |
-| Six cities, and a second `contains` filter over 100k distinct lower-case e-mail addresses | 5.31 MB | 8.33 MB |
+| 5,000 distinct mixed-case texts | 4.66 MB | 8.20 MB |
+| 40,000 distinct mixed-case texts | 6.38 MB | 8.24 MB |
+| 65,000 distinct mixed-case texts | 7.47 MB | 8.14 MB |
+| Six cities, and a second `contains` filter over 100k distinct lower-case e-mail addresses | 5.38 MB | 8.40 MB |
 
 These are not budget scenarios. They are measured the way the harness measures, in a script of
 their own: one fresh process per reading, the built package in production mode, the scenario run
 five times on data of its own and once on 64 rows before the baseline, the data's strings
 internalized first, the reading taken with the table alive (3 runs each, within 0.01 MB).
 Each table is read 150 ms after its last step: the column's ids are then made (see below; read
-at once instead, while the column still keeps a string per row, they are 8.12, 8.15, 8.08 and
-5.31 MB). With data that is not internalized they read 1.77, 4.25, 6.21 and 7.70 MB (2.2.0:
-9.74, 9.23, 9.02 and 10.78 MB).
+at once instead, while the column still keeps a string per row, they are 8.13, 8.17, 8.10 and
+5.37 MB). With data that is not internalized they read 6.19, 7.33, 8.35 and 6.22 MB (2.2.0:
+9.70, 9.19, 9.02 and 9.24 MB).
 
 What changed in 2.3.0:
 
 - A sorted string column keeps 1, 2 or 4 bytes per row for its collation ranks (was 8) and no
   array of its distinct strings. A sort by one such column counts the ranks where they are.
-  Slower than 2.2.0 at 500,000 rows, and tracked for a later release: a sort by one string
-  column and then another runs as one task of 102.1 ms (84.3 ms in 2.2.0, over the 50 ms task
-  budget in both), and the longest slice of a re-sort after new data takes 29.6 ms (16.4 ms),
-  for the same time in all (medians of 11 processes; at 100k rows neither shows).
+  At 500,000 rows a sort by one string column and then another runs as one task of 62.7 ms
+  (71.6 ms in 2.2.0, over the 50 ms task budget in both), and the longest slice of a re-sort
+  after new data takes 14.8 ms (15.1 ms), medians of 11 processes. On Node 26 both are slower
+  than in 2.2.0, and are tracked for a later release: 102.0 ms against 82.5 ms, and 29.8 ms
+  against 21.9 ms, for the same time in all (at 100k rows neither shows).
 - A `contains` filter keeps the folded text of its column's cells (lower case, NFC), so that a
   keystroke folds nothing, in one of two shapes. With ids, each row keeps an id (1 byte for up
   to 255 distinct texts, 2 up to 65,535, 4 above) into one folded string per distinct text, and
-  a keystroke matches each distinct text once. Without, each row keeps its folded string
+  a keystroke matches each distinct text once. Ids made within the first keystroke start at 2
+  bytes when the cells the table samples suggest more than 255 texts (their rare texts stand
+  for many), so that the run does not widen them midway, which on Node 22 cost the next
+  keystroke: over 100k rows of three statuses with a text of its own in each of the last 3,000,
+  that keystroke takes 0.4 ms (2.1 ms when they were widened, 1.5 ms in 2.2.0). A column of a
+  few hundred rare texts that the sample reads once each keeps a byte per row more than its
+  texts need. Without, each row keeps its folded string
   (8 bytes per row and the strings), as every column did in 2.2.0.
 - A column of few texts (at most 64 among 1,024 cells read at pseudo-random rows) gets its ids
-  within its first keystroke: over 100k rows of six cities that keystroke takes 3.4 ms
-  (8.6 ms in 2.2.0) and the next 0.6 ms (1.9 ms). Those are six strings shared by the
+  within its first keystroke: over 100k rows of six cities that keystroke takes 4.3 ms
+  (9.0 ms in 2.2.0) and the next 1.1 ms (2.4 ms). Those are six strings shared by the
   rows; when each row holds a string of its own (data parsed from JSON), the lookups cost what
-  folding saved and the first keystroke takes as long as in 2.2.0 (6.2 ms in both), the next
-  0.5 ms against 1.4 ms. If the 1,024 cells show few texts in a column that
-  holds many, the keystroke finds out before it filters: it looks at 2,048 rows of its run, in
+  folding saved and the first keystroke takes about as long as in 2.2.0 (7.2 ms against
+  7.0 ms), the next 0.6 ms against 2.9 ms. A column of few long texts, each row holding a
+  string of its own, is slower than in 2.2.0 there, as each lookup reads the whole text on
+  Node 22: over 50 texts of 218 characters built per row, 40.4 ms against 25.9 ms (34.2 against
+  24.3 parsed from JSON; tracked for a later release), the next 0.3 ms against 5.1 ms. If the
+  1,024 cells show few texts in a column that holds many, the keystroke finds out before it filters: it looks at 2,048 rows of its run, in
   32 blocks of 64 rows spread over it, and with more than 512 distinct texts among them (one
   row in four) the column gives its ids up, answers from a folded string per row and leaves the
   ids to the background work, as any other column does. With every sampled cell holding one
-  text and the other 99,000 cells distinct, the first keystroke takes 7.6 ms (9.2 ms in
-  2.2.0), and speed wins over memory there: once the background work has run, the table holds
-  2.86 MB, where keeping the ids would hold 2.54 MB (6.58 MB in 2.2.0), and 6.51 MB until it
-  runs; with the other cells holding
-  one of 20,000 texts, 7.4 ms (9.6 ms), and the next keystroke 0.8 ms (1.4 ms), as on
+  text and the other 99,000 cells distinct, the first keystroke takes 7.0 ms (9.8 ms in
+  2.2.0; 19.7 ms when the ids were kept), and the table holds 6.59 MB once the background work
+  has run, where keeping the ids would hold 7.08 MB (6.58 MB in 2.2.0), and 6.66 MB until it
+  runs (6.63 MB in 2.2.0); with the other cells holding
+  one of 20,000 texts, 7.4 ms (10.9 ms), and the next keystroke 0.7 ms (1.5 ms), as on
   any column whose ids come from the background work. A column of up to 512 texts keeps its
   ids whatever the order of its rows, and so does a column whose rare texts sit in at most
   about one row in four, wherever they sit: three statuses with a text of its own in each of
-  the first 3,000 of 100k rows (data sorted with the free-text rows first) take 3.1 ms for the
-  first keystroke (6.4 ms in 2.2.0) and 0.4 ms for the next. A column whose first 2,048 rows
-  repeat one text and whose later rows are distinct gives its ids up too: 7.7 ms (9.1 ms in
-  2.2.0), holding 2.91 MB once the work has run where keeping the ids would hold 2.52 MB
-  (6.53 MB in 2.2.0), and 6.46 MB until it runs. (Heap growth in Node over 100k rows from the
-  unfiltered table to three keystrokes; medians of 21 processes, and of 9 with the keystrokes
-  in one task for the readings before the work runs.)
+  the first 3,000 of 100k rows (data sorted with the free-text rows first) take 3.7 ms for the
+  first keystroke (6.8 ms in 2.2.0) and 0.5 ms for the next. A column whose first 2,048 rows
+  repeat one text and whose later rows are distinct gives its ids up too: 7.0 ms (9.7 ms in
+  2.2.0), holding 6.55 MB once the work has run where keeping the ids would hold 6.97 MB
+  (6.54 MB in 2.2.0), and 6.62 MB until it runs (6.58 MB). (Heap growth in Node over 100k rows from the
+  unfiltered table to three keystrokes, the data's own strings included: on Node 22 they do not
+  shrink while the table is built; medians of 9 processes, with the keystrokes in one task for
+  the readings before the work runs.)
 - Any other column answers its first keystroke from one folded string per row, the fastest pass
   over cells that are not folded yet, and gets its ids afterwards. Making them within that
-  keystroke looks every cell up in a map: over 100k rows of 20,000 texts it took 10.3 ms,
-  where the keystroke now takes 4.8 ms (6.9 ms in 2.2.0). The ids are made by background work
+  keystroke looks every cell up in a map: over 100k rows of 20,000 texts it took 9.7 ms,
+  where the keystroke now takes 4.7 ms (7.3 ms in 2.2.0). The ids are made by background work
   of the table: it starts 32 ms after the keystroke, runs between other tasks in slices of 8 ms
-  (2 slices and 10.0 ms in all for those 100k rows, the longest 8.4 ms; with a CPU four times
-  slower 5 slices, the longest 11.2 ms), changes no result, and stops when the filter is
+  (3 slices and 11.2 ms in all for those 100k rows, the longest 8.6 ms; with a CPU four times
+  slower 5 slices, the longest 10.3 ms), changes no result, and stops when the filter is
   cleared or replaced, when the data changes and at `destroy()`. A keystroke that arrives first
   is answered from the strings. Until the ids replace them, both are kept: over 100k rows of 40,000 texts the filter
-  holds 6.61 MB at that moment and 1.64 MB afterwards, where the strings alone were 5.73 MB
-  (0.77 MB afterwards for 20,000 texts). That moment grows with the rows: at 500,000 rows of
-  25,000 to 200,000 texts a filter held about 24–35 MB more then than afterwards. A table that defers its async work on the server
+  holds 8.12 MB at that moment and 3.16 MB afterwards, where the strings alone were 5.74 MB
+  (2.29 MB afterwards for 20,000 texts; texts parsed from JSON). That moment grows with the rows:
+  at 500,000 rows of 25,000 to 200,000 texts a filter held about 23 MB more then than
+  afterwards. A table that defers its async work on the server
   (`createDeferred`, which `useDataTable` uses) starts no such work there: a server render
   leaves no timer behind. In Node the timers keep no process alive.
 - The timings of the two entries above and the next are medians of 9 fresh processes each, the
   second keystroke typed 80 ms after the first; but for the six cities, each row holds a string
   of its own, as rows parsed from JSON do. Three keystrokes within one task leave the work no
-  time: the second and third are then answered from the strings (0.9 and 1.8 ms over those
-  20,000 texts; 1.2 and 2.3 ms in 2.2.0).
+  time: the second and third are then answered from the strings (1.0 and 1.8 ms over those
+  20,000 texts; 1.3 and 2.8 ms in 2.2.0).
 - A column keeps its strings for good when more than three quarters of its rows hold a text of
   their own: with ids, a later keystroke would be no faster there. The work stops counting at
   that point, and a column that the 1,024 cells show as mostly distinct (e-mail addresses with
@@ -180,27 +196,28 @@ What changed in 2.3.0:
   estimate: of columns of 100k rows drawn at random from d texts (200 columns each), all get
   their ids up to d = 40,000, 95 % at 65,000 (51 % of the rows distinct), 75 % at 100,000
   (63 %) and 58 % at 130,000 (70 %), and the others keep their strings. With 1 % of 100k rows
-  holding one text and the others distinct, the first keystroke takes 5.3 ms (6.7 ms in
+  holding one text and the others distinct, the first keystroke takes 5.1 ms (7.5 ms in
   2.2.0). When one text holds at least an eighth of those cells, its rows share one folded
   string from the first keystroke: with half of the rows holding "N/A" that keystroke takes
-  4.2 ms (6.4 ms in 2.2.0) and the filter keeps 2.93 MB once its ids are made
+  4.9 ms (6.8 ms in 2.2.0) and the filter keeps 3.68 MB once its ids are made
   (4.99 MB in 2.2.0).
 - One `contains` filter over 100k rows of 16-character mixed-case texts keeps, with the column's
   values (kept by the column cache, as for any column a filter, sort or search has read),
-  3.71 MB less than in 2.2.0 for 6 distinct texts (1.69 MB instead of 5.40 MB),
+  3.72 MB less than in 2.2.0 for 6 distinct texts (1.69 MB instead of 5.41 MB),
   3.56 MB less for 1,024, 3.40 MB less for 5,000, 2.56 MB less for 25,000 and
   1.66 MB less for 50,000 texts, each in two rows; 100k distinct texts read the same
-  5.40 MB as in 2.2.0. Measured in a script, one process per reading and 3 readings
-  each: a 20,000-row table first (warm code), the texts used as `Map` keys before
-  the baseline, and the reading taken 150 ms after the second keystroke (the ids are made), with
+  5.41 MB as in 2.2.0. Measured in a script, one process per reading and 3 readings
+  each: a 20,000-row table first (warm code), the texts internalized (used as property keys)
+  before the baseline, and the reading taken 150 ms after the second keystroke (the ids are made), with
   the table alive.
 - A `contains` filter that is cleared, or replaced by another kind, holds its folded cells only
   weakly from there: the next full garbage collection frees them, and a filter typed back before
   that finds them and folds nothing (0.7 ms for 100k distinct texts). Typed back after a
-  collection, it folds its column again: 3.9 ms for 100k distinct texts (1.0 ms in
-  2.2.0, which kept the folded cells as long as the data). A filter whose value is empty keeps
+  collection, it folds its column again: 4.0 ms for 100k distinct texts (1.2 ms in
+  2.2.0, which kept the folded cells as long as the data), 2.2 ms for six cities (2.1 ms). A filter whose value is empty keeps
   the ids and their strings, and lets go of strings kept per row in the same way; cleared before
-  its ids are made, a column lets go of them half made.
+  its ids are made, a column lets go of them half made. Emptied, then typed back after a
+  collection, a filter over 100k distinct texts takes 4.0 ms (2.9 ms in 2.2.0).
 
 Sizes are measured with esbuild, minified, `process.env.NODE_ENV = "production"`, gzip; React and
 DataKable's own dependencies (`exsorted`, `ex-search`, `kk-debounce`) are external. Core with
@@ -235,13 +252,13 @@ pnpm check:budgets  # sizes against their limits, then the memory and interactio
   columns whose memory grows with the row count. Without any `search` weight, only the columns of
   primitives are searched (see [Search](search.md)), so a zero-config table keeps no copy of
   its values for search (a query that is applied keeps 10 bytes per row, plus the word index
-  and repeated-value ids within its allowance: see [Search](search.md)): 1.5 MB in all, before a query, for 100k rows of ten mixed-type fields (strings, nullable numbers,
-  booleans, dates, arrays, nested objects), measured in Node, production build.
+  and repeated-value ids within its allowance: see [Search](search.md)): 0.46 MB in all, before a query, for 100k rows of ten mixed-type fields (strings, nullable numbers,
+  booleans, dates, arrays, nested objects), measured in Node 22, production build, warm code.
 - **Sorting** picks a stable algorithm per sort from one scan of the keys (`algorithm: 'auto'`):
   integer and date keys go to tim / counting / radix sort, and from 10k rows a string column is
   sorted by precomputed collation ranks instead of calling `Intl.Collator` per comparison. The
   ranks take 1, 2 or 4 bytes per row, and a sort by one such column counts them where they are:
-  re-sorting 100k distinct names the other way takes 1.0 ms (4.5 ms in 2.2.0). See
+  re-sorting 100k distinct names the other way takes 1.0 ms (6.2 ms in 2.2.0). See
   [Sorting](sorting.md).
 - **`contains` filters** fold each cell once per data array (lower case, NFC) and keep the folded
   cells, so a keystroke folds nothing. A column whose texts repeat keeps an id per row into one

@@ -28,11 +28,11 @@ upgrade all of the ones you have installed.
   upgrade is tested against search results recorded with the previous ex-search (2.1.1).
 - **Re-sorting a string column.** From 10,000 rows a string column is sorted by its collation
   ranks. A sort by one such column now counts the ranks where they are: sorting 100k distinct
-  names the other way takes 1.0 ms instead of 4.5 ms in 2.2.0.
+  names the other way takes 1.0 ms instead of 6.2 ms in 2.2.0.
 - **Typing into a `contains` filter.** A column whose texts repeat matches each distinct text once
   per keystroke instead of each row, so the keystrokes after the first are faster than in 2.2.0.
-  The first keystroke is faster too on the columns measured, except in the two cases listed
-  under [What you may notice](#what-you-may-notice).
+  The first keystroke is faster too on the columns measured, except in the cases listed under
+  [What you may notice](#what-you-may-notice).
 
 ## What keeps less memory
 
@@ -42,13 +42,13 @@ upgrade all of the ones you have installed.
 - **A `contains` filter over a column whose texts repeat** keeps an id per row (1, 2 or 4 bytes)
   into one folded (lower-case, NFC) string per distinct text, instead of a folded string per row:
   over 100k rows of six distinct texts the filter keeps 1.69 MB with its column's values, instead
-  of 5.40 MB. A column of few distinct texts gets its ids within the first keystroke. Any other
+  of 5.41 MB. A column of few distinct texts gets its ids within the first keystroke. Any other
   column answers its first keystroke from a folded string per row and gets its ids afterwards, in
   background work of the table between keystrokes (see
   [What you may notice](#what-you-may-notice)). So does a column that looks like one of few texts
   in the 1,024 cells the table samples and holds many: the keystroke first looks at 2,048 rows
   spread over the column, and with more than 512 distinct texts among them (one row in four)
-  the column gives its ids up (7.6 ms against 9.2 ms in 2.2.0 when every sampled cell holds one
+  the column gives its ids up (7.0 ms against 9.8 ms in 2.2.0 when every sampled cell holds one
   text and the other 99,000 cells are distinct). A column where more than about three quarters of
   the rows hold a text of their own (e-mail addresses, names) keeps a folded string per row, as in
   2.2.0. The table estimates this from 1,024 sampled cells, so some columns from about half of
@@ -59,7 +59,7 @@ upgrade all of the ones you have installed.
   the data.
 - **Search and sort work that has finished** no longer keeps the pipeline run that started it.
   With a sort active, each broad one-word keystroke after the first used to keep the previous
-  keystroke's search and sort results: 0.65 MB at 82,535 hits over 100k rows.
+  keystroke's search and sort results: 0.63 MB at 82,535 hits over 100k rows.
 
 ## Held to the 5 MB budget
 
@@ -70,10 +70,10 @@ dates, arrays and nested objects):
 
 | Scenario (100k rows) | Reading in 2.3.0 |
 | --- | --- |
-| Range filter, sort by a number column, two broad one-word keystrokes | 3.88 MB |
-| Sort by a number column, two broad one-word keystrokes | 3.61 MB |
-| The same table plus one 30-word text column, range filter, sort by a number column, two one-word keystrokes | 3.78 MB |
-| Range filter and a `contains` filter over six cities, sort by a number column, two one-word keystrokes | 4.41 MB (7.86 MB in 2.2.0) |
+| Range filter, sort by a number column, two broad one-word keystrokes | 3.90 MB |
+| Sort by a number column, two broad one-word keystrokes | 3.64 MB |
+| The same table plus one 30-word text column, range filter, sort by a number column, two one-word keystrokes | 3.81 MB |
+| Range filter and a `contains` filter over six cities, sort by a number column, two one-word keystrokes | 4.44 MB (7.86 MB in 2.2.0) |
 
 The readings are now taken with warm code: each scenario runs five times on its own data first,
 so a reading is what the table keeps and does not depend on which scenarios ran before it.
@@ -88,12 +88,12 @@ many distinct mixed-case texts together with a query and a sort. They kept more 
 
 | Combination (100k rows) | 2.3.0 | 2.2.0 |
 | --- | --- | --- |
-| Range filter, sort by a string column of 100k distinct values, a one-word query | 5.01 MB | 6.35 MB |
-| Range and `contains` filters, the same sort, two keystrokes | 5.55 MB | 10.28 MB |
-| Range and `contains` filters, a sort by two string columns, a one-word query | 5.65 MB | 10.72 MB |
-| A `contains` filter over 40,000 distinct mixed-case texts, a range filter, a sort by a number column, two keystrokes | 6.34 MB | 8.28 MB |
-| The same over 65,000 distinct mixed-case texts | 7.43 MB | 8.13 MB |
-| A `contains` filter over six cities and one over 100k distinct e-mail addresses, the same steps | 5.31 MB | 8.33 MB |
+| Range filter, sort by a string column of 100k distinct values, a one-word query | 5.03 MB | 6.37 MB |
+| Range and `contains` filters, the same sort, two keystrokes | 5.60 MB | 10.29 MB |
+| Range and `contains` filters, a sort by two string columns, a one-word query | 5.67 MB | 10.73 MB |
+| A `contains` filter over 40,000 distinct mixed-case texts, a range filter, a sort by a number column, two keystrokes | 6.38 MB | 8.24 MB |
+| The same over 65,000 distinct mixed-case texts | 7.47 MB | 8.14 MB |
+| A `contains` filter over six cities and one over 100k distinct e-mail addresses, the same steps | 5.38 MB | 8.40 MB |
 
 The first three are budget scenarios that are measured but not enforced; the others are measured
 the same way in a script of their own ([Performance](how-to-use/performance.md#budgets) gives the
@@ -104,12 +104,12 @@ move the work to the server ([Server mode](how-to-use/server-mode.md)).
 
 - **Background work after a `contains` keystroke.** For a column that does not have its ids yet,
   the table makes them after the keystroke: the work starts 32 ms later and runs between other
-  tasks in slices of 8 ms (over 100k rows of 20,000 texts, 2 slices and 10.0 ms in all). It
+  tasks in slices of 8 ms (over 100k rows of 20,000 texts, 3 slices and 11.2 ms in all). It
   changes no result: a keystroke that arrives first is answered from the folded strings. It stops
   when the filter is cleared or replaced, when the data changes and at `destroy()`. Until the ids
   replace the strings, both are kept for a moment: one filter over 100k rows of 40,000 texts holds
-  6.61 MB then, and 1.64 MB once the ids are made (the strings alone: 5.73 MB). That moment grows
-  with the rows: at 500,000 rows of 25,000 to 200,000 texts a filter held about 24–35 MB more then
+  8.12 MB then, and 3.16 MB once the ids are made (the strings alone: 5.74 MB). That moment grows
+  with the rows: at 500,000 rows of 25,000 to 200,000 texts a filter held about 23 MB more then
   than afterwards. The work also runs
   in Node, on timers that keep no process alive; a table that `useDataTable` or `<DataTable />`
   renders on the server starts none, so a server render leaves no timer behind. A test that
@@ -117,49 +117,58 @@ move the work to the server ([Server mode](how-to-use/server-mode.md)).
   none of your code; if it ever throws (a bug in DataKable, or an allocation that fails), the
   column keeps its folded strings, no result changes, and development reports it once per table
   as [`DK_INTERNAL`](how-to-fix/errors.md#dk_internal).
-- **Two cases where a `contains` keystroke is not faster than in 2.2.0:**
+- **Cases where a `contains` keystroke is not faster than in 2.2.0:**
   - the first keystroke over a few values when each row holds a string of its own, as rows parsed
-    from JSON do: 6.2 ms for six values over 100k rows, as in 2.2.0;
+    from JSON do: 7.2 ms for six values over 100k rows, 7.0 ms in 2.2.0;
+  - the first keystroke over a few long texts when each row holds a string of its own (built per
+    row or parsed from JSON): over 100k rows of 50 texts of 218 characters built per row, 40.4 ms
+    where 2.2.0 took 25.9 ms, 34.2 ms against 24.3 ms parsed from JSON (the next keystrokes are
+    faster: 0.3 ms against 5.1). Tracked for a later release;
   - a filter typed back after a garbage collection folds its column again, because a cleared
-    filter now lets go of its folded cells: 3.9 ms for 100k distinct texts, where 2.2.0 kept them
-    and took 1.0 ms. Typed back before a collection, it finds them and takes 0.7 ms.
-- **A sort by two string columns at 500,000 rows** is slower than in 2.2.0 (one task of 102.1 ms
-  against 84.3 ms), and is tracked for a later release; see
+    filter now lets go of its folded cells: 4.0 ms for 100k distinct texts, where 2.2.0 kept them
+    and took 1.2 ms, and 2.2 ms for six cities (2.1 ms in 2.2.0). Typed back before a collection,
+    it finds them: 0.7 ms for those 100k texts;
+  - a filter emptied (`''`) and typed back after a collection: 4.0 ms for 100k distinct texts,
+    2.9 ms in 2.2.0.
+- **A sort by two string columns at 500,000 rows** runs as one task over the 50 ms budget, as in
+  2.2.0: 62.7 ms (71.6 ms in 2.2.0) on Node 22. On Node 26 it is slower than in 2.2.0 (102.0 ms
+  against 82.5 ms) and is tracked for a later release; see
   [Performance](how-to-use/performance.md#budgets).
 
 ## The numbers
 
-Measured on the built packages in production mode, 100,000 rows, medians of fresh processes.
+Measured on Node 22 (the Node of CI), on the built packages in production mode, 100,000 rows,
+medians of fresh processes.
 
 **Search**, a steady one-word keystroke compared with datakable 2.1.1, the release before the
 word index:
 
 | Searched columns (100k rows) | Faster than 2.1.1 by |
 | --- | --- |
-| One column of short values | about 46 % |
-| 4 columns of two- or three-word text from a 400-word vocabulary | about 36 % |
-| 4 such columns from 9 words (values that repeat) | about 50 % |
-| One column of distinct 30-word cells / 100-word cells | about 46 % / 42 % |
+| One column of short values | about 44 % |
+| 4 columns of two- or three-word text from a 400-word vocabulary | about 47 % |
+| 4 such columns from 9 words (values that repeat) | about 36 % |
+| One column of distinct 30-word cells / 100-word cells | about 53 % / 54 % |
 
-The first one-word query takes 15–16 % less than in 2.1.1 on the 4-column text, and about as long
-as in 2.1.1 on one column of short values. A query with spaces over the 4 columns is about 30 %
-faster than in 2.1.1. More on what search keeps and why in
+The first one-word query takes 11–23 % less than in 2.1.1 on the 4-column text, and 10 % less on
+one column of short values. A query with spaces over the 4 columns is about 40 % faster than in
+2.1.1. More on what search keeps and why in
 [Search](how-to-use/search.md#how-it-works).
 
 **Sorting and `contains`**, 9 fresh processes per version, with the table in the browser phase:
 
 | Step (100k rows) | 2.3.0 | 2.2.0 |
 | --- | --- | --- |
-| Re-sort a sorted column of 100k distinct names the other way | 1.0 ms | 4.5 ms |
-| `contains` over six cities, first / next keystroke | 3.4 / 0.6 ms | 8.6 / 1.9 ms |
-| `contains` over 20,000 texts parsed from JSON, first / next keystroke | 4.8 / 0.8 ms | 6.9 / 1.4 ms |
-| `contains` over 100k distinct e-mail addresses, first keystroke | 7.7 ms | 10.6 ms |
-| `contains` over distinct texts parsed from JSON, 1 % of the rows holding one text, first keystroke | 5.3 ms | 6.7 ms |
-| `contains` with half of the rows holding "N/A", first keystroke | 4.2 ms | 6.4 ms |
+| Re-sort a sorted column of 100k distinct names the other way | 1.0 ms | 6.2 ms |
+| `contains` over six cities, first / next keystroke | 4.3 / 1.1 ms | 9.0 / 2.4 ms |
+| `contains` over 20,000 texts parsed from JSON, first / next keystroke | 4.7 / 2.4 ms | 7.3 / 3.2 ms |
+| `contains` over 100k distinct e-mail addresses, first keystroke | 7.4 ms | 10.0 ms |
+| `contains` over distinct texts parsed from JSON, 1 % of the rows holding one text, first keystroke | 5.1 ms | 7.5 ms |
+| `contains` with half of the rows holding "N/A", first keystroke | 4.9 ms | 6.8 ms |
 
 **Memory**, what the table keeps beyond the data: the budget scenarios and #135 combinations in
-the tables above; one `contains` filter over six distinct texts (1.69 MB, 5.40 MB in 2.2.0) and
-over a column with half of the rows holding "N/A" (2.93 MB, 4.99 MB in 2.2.0); and the 0.65 MB
+the tables above; one `contains` filter over six distinct texts (1.69 MB, 5.41 MB in 2.2.0) and
+over a column with half of the rows holding "N/A" (3.68 MB, 4.99 MB in 2.2.0); and the 0.63 MB
 that each broad keystroke after the first kept in 2.2.0 with a sort active (82,535 hits over 100k
 rows).
 

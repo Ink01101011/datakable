@@ -189,8 +189,11 @@ two shapes:
 - **A column whose texts repeat** (a status, a city, a category) keeps an id per row (1 byte for
   up to 255 distinct texts, 2 bytes up to 65,535, 4 above) into one folded string per distinct
   text, and a keystroke matches each distinct text once. A column of few distinct texts gets its
-  ids within the first keystroke. Any other column answers its first keystroke from a folded
-  string per row and gets its ids afterwards, as background work of the table between
+  ids within the first keystroke. When the cells the table samples suggest more than 255 texts
+  (a few frequent values and many rare ones), those ids start at 2 bytes, so a column of a few
+  hundred rare texts may keep a byte per row more than its texts need. Any other column answers
+  its first keystroke from a folded string per row and gets its ids afterwards, as background
+  work of the table between
   keystrokes: the work changes no result, and stops when the filter is cleared or replaced, when
   the data changes and at `destroy()`. It runs in Node too, on timers that keep no process alive;
   a table rendered on the server by `useDataTable` or `<DataTable />` starts none. The work
