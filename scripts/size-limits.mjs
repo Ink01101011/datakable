@@ -218,6 +218,7 @@ export default [
     // 2.3.0 R4 P2 (as core without search; owner rule for a measured speed win, trimmed first): 36,276 -> 36,429 B (+153 B), 77 B over 35.5 KB -> 35.75 KB, the smallest step (179 B left). Without the shared string it is 36,369 B, 17 B over.
     // 2.3.0 R5 (as core without search; trimmed first): 36,429 -> 36,882 B (+453 B), 18 B over 36 KB -> 36.25 KB, the smallest step that fits (238 B left).
     // 2.3.0 R6 S1 + S5 (as core without search; trimmed first): 36,882 -> 37,085 B (+203 B), within the 36.25 KB above (35 B left).
-    limit: 36.25 * KB,
+    // 2.3.0 FIX10 #135 (`contains` ids made at once start at two bytes when the sample estimates more than 255 texts: the next keystroke 0.4 ms instead of 2.1 on Node 22; owner rule for a measured speed win, trimmed first: no trim reaches 36.25 KB, the largest, dropping the width test of the widening, saves 25 B and copies the ids once more mid-run): 37,113 -> 37,163 B (+50 B), 43 B over 36.25 KB -> 36.5 KB, the smallest step that fits (213 B left).
+    limit: 36.5 * KB,
   },
 ]
