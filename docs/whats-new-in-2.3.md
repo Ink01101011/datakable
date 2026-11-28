@@ -123,6 +123,9 @@ move the work to the server ([Server mode](how-to-use/server-mode.md)).
   - a filter typed back after a garbage collection folds its column again, because a cleared
     filter now lets go of its folded cells: 3.9 ms for 100k distinct texts, where 2.2.0 kept them
     and took 1.0 ms. Typed back before a collection, it finds them and takes 0.7 ms.
+- **A sort by two string columns at 500,000 rows** is slower than in 2.2.0 (one task of 102.1 ms
+  against 84.3 ms), and is tracked for a later release; see
+  [Performance](how-to-use/performance.md#budgets).
 
 ## The numbers
 
