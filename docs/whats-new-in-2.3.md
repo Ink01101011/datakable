@@ -118,12 +118,18 @@ move the work to the server ([Server mode](how-to-use/server-mode.md)).
   column keeps its folded strings, no result changes, and development reports it once per table
   as [`DK_INTERNAL`](how-to-fix/errors.md#dk_internal).
 - **Cases where a `contains` keystroke is not faster than in 2.2.0:**
-  - the first keystroke over a few values when each row holds a string of its own, as rows parsed
-    from JSON do: 7.2 ms for six values over 100k rows, 7.0 ms in 2.2.0;
-  - the first keystroke over a few long texts when each row holds a string of its own (built per
-    row or parsed from JSON): over 100k rows of 50 texts of 218 characters built per row, 40.4 ms
-    where 2.2.0 took 25.9 ms, 34.2 ms against 24.3 ms parsed from JSON (the next keystrokes are
-    faster: 0.3 ms against 5.1). Tracked for a later release;
+  - the first keystroke over a few texts when each row holds a string of its own (built per row,
+    or parsed from JSON): about as long as in 2.2.0 for short texts (six values parsed from JSON
+    over 100k rows: 7.2 ms, 7.0 ms in 2.2.0), and slower for longer ones. Over 100k rows of 50
+    texts built per row it is 9 % slower for texts of 18 characters (9.6 ms against 8.8 ms), 11 %
+    for 56 characters (16.2 ms against 14.6 ms), and 40.2 ms against 26.2 ms for 218 characters
+    (34.1 ms against 24.6 ms parsed from JSON). The next keystrokes are faster (0.3 ms against
+    4.6 ms for the 218-character texts). Tracked for a later release;
+  - the second keystroke over a column whose rare texts, a few hundred each held by one row, sit
+    in its last rows next to a few frequent texts (about the last 256 to 340 of 100k rows): the
+    cells the table samples read only two or three of them, so the ids start at 1 byte and are
+    widened midway, and that keystroke takes 1.8 ms against 1.2 ms in 2.2.0 (the first and third
+    are faster). Tracked for a later release;
   - a filter typed back after a garbage collection folds its column again, because a cleared
     filter now lets go of its folded cells: 4.0 ms for 100k distinct texts, where 2.2.0 kept them
     and took 1.2 ms, and 2.2 ms for six cities (2.1 ms in 2.2.0). Typed back before a collection,

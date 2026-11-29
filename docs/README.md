@@ -23,10 +23,10 @@ Each point is checked by a test, a budget or a script in the repository.
 - **No task over 50 ms.** Building the search index and sorting strings at 100k rows run in
   slices; the release gate fails a longest task over 50 ms, and a type, sort or page response at
   10k rows of 100 ms or more, under a 4x CPU throttle
-  ([`budgets/interaction.budget.test.ts`](../budgets/interaction.budget.test.ts)). In five
-  runs of the 2.3.0 release gate on Node 22 the longest task read at most 48.8 ms (median of 5
-  processes): 32.1 to 32.6 ms sorting 100k rows by name, 43.1 to 48.8 ms for the first query over 100k cells
-  of 300 words.
+  ([`budgets/interaction.budget.test.ts`](../budgets/interaction.budget.test.ts)). In 16
+  runs of the 2.3.0 release gate on Node 22 the longest task read at most 48.9 ms (median of 5
+  processes): 32.0 to 34.0 ms sorting 100k rows by name, 42.7 to 48.9 ms for the first query over
+  100k cells of 300 words.
 - **A bundle size that cannot creep.** Each entry point has a gzip size limit that CI enforces
   ([`scripts/size-limits.mjs`](../scripts/size-limits.mjs)): in 2.3.0, 14.81 KB for `createTable`
   from `@datakable/core` and 36.29 KB for `<DataTable />` with every feature, without React and

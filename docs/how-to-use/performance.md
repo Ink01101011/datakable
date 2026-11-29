@@ -138,17 +138,22 @@ What changed in 2.3.0:
   keystroke: over 100k rows of three statuses with a text of its own in each of the last 3,000,
   that keystroke takes 0.4 ms (2.1 ms when they were widened, 1.5 ms in 2.2.0). A column of a
   few hundred rare texts that the sample reads once each keeps a byte per row more than its
-  texts need. Without, each row keeps its folded string
+  texts need. A band is still widened midway: rare texts, a few hundred each held by one row,
+  in about the last 256 to 340 of 100k rows next to a few frequent texts, of which the sample
+  reads only two or three, so the ids start at 1 byte; the next keystroke takes 1.8 ms against
+  1.2 ms in 2.2.0 (tracked for a later release). Without, each row keeps its folded string
   (8 bytes per row and the strings), as every column did in 2.2.0.
 - A column of few texts (at most 64 among 1,024 cells read at pseudo-random rows) gets its ids
   within its first keystroke: over 100k rows of six cities that keystroke takes 4.3 ms
   (9.0 ms in 2.2.0) and the next 1.1 ms (2.4 ms). Those are six strings shared by the
-  rows; when each row holds a string of its own (data parsed from JSON), the lookups cost what
-  folding saved and the first keystroke takes about as long as in 2.2.0 (7.2 ms against
-  7.0 ms), the next 0.6 ms against 2.9 ms. A column of few long texts, each row holding a
-  string of its own, is slower than in 2.2.0 there, as each lookup reads the whole text on
-  Node 22: over 50 texts of 218 characters built per row, 40.4 ms against 25.9 ms (34.2 against
-  24.3 parsed from JSON; tracked for a later release), the next 0.3 ms against 5.1 ms. If the
+  rows; when each row holds a string of its own (built per row, or parsed from JSON), the
+  lookups cost what folding saved, as each lookup reads the whole text on Node 22. For short
+  texts the first keystroke takes about as long as in 2.2.0 (six values parsed from JSON:
+  7.2 ms against 7.0 ms, the next 0.6 ms against 2.9 ms); for longer ones it is slower than in
+  2.2.0. Over 100k rows of 50 texts built per row it is 9 % slower for texts of 18 characters
+  (9.6 ms against 8.8 ms), 11 % for 56 characters (16.2 ms against 14.6 ms), and 40.2 ms against
+  26.2 ms for 218 characters (34.1 ms against 24.6 ms parsed from JSON; tracked for a later
+  release), the next 0.3 ms against 4.6 ms. If the
   1,024 cells show few texts in a column that holds many, the keystroke finds out before it filters: it looks at 2,048 rows of its run, in
   32 blocks of 64 rows spread over it, and with more than 512 distinct texts among them (one
   row in four) the column gives its ids up, answers from a folded string per row and leaves the

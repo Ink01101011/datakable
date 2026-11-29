@@ -37,9 +37,9 @@ Each point is checked by a test, a budget or a script in this repository.
   slices: the release gate (`pnpm check:budgets`) fails a longest task over 50 ms, and a type,
   sort or page response at 10k rows of 100 ms or more, under a 4x CPU throttle
   ([`budgets/interaction.budget.test.ts`](budgets/interaction.budget.test.ts); shared CI runners
-  print these timings instead of failing on them). In five runs of the 2.3.0 release gate on Node 22 the
-  longest task read at most 48.8 ms (median of 5 processes): 32.1 to 32.6 ms sorting 100k rows
-  by name, 43.1 to 48.8 ms for the first query over 100k cells of 300 words.
+  print these timings instead of failing on them). In 16 runs of the 2.3.0 release gate on
+  Node 22 the longest task read at most 48.9 ms (median of 5 processes): 32.0 to 34.0 ms sorting
+  100k rows by name, 42.7 to 48.9 ms for the first query over 100k cells of 300 words.
 - **A bundle size that cannot creep.** Each entry point has a gzip size limit that CI enforces
   ([`scripts/size-limits.mjs`](scripts/size-limits.mjs)); raising one needs a stated reason. In
   2.3.0, without React and the dependencies: 14.81 KB for `createTable` from `@datakable/core`,
@@ -157,10 +157,12 @@ pnpm lint          # biome
 pnpm check:pkg     # publint --strict + are-the-types-wrong + catalog + consumer type check
 ```
 
-The gate runs locally, not on GitHub: `pnpm ci:local` runs every check CI ran (install, lint,
-build, typecheck, test, check:pkg, check:catalog, check:budgets, audit, and the packed tarballs on
-Node 18) and refuses a Node other than the one in `.nvmrc`. Budgets differ between V8 versions, so
-run it on that Node. The CI workflow is kept, started by hand only (Actions → CI → Run workflow).
+Developing and testing the repo needs Node 22 (`.nvmrc`; vitest needs >= 22.12), while the
+published packages support `engines.node` >= 18.18. The gate runs locally, not on GitHub:
+`pnpm ci:local` runs every check CI ran (install, lint, build, typecheck, test, check:pkg,
+check:catalog, check:budgets, audit) and then checks that floor by loading the packed tarballs on
+Node 18. It refuses a Node other than the one in `.nvmrc`: budgets differ between V8 versions. The
+CI workflow is kept, started by hand only (Actions → CI → Run workflow).
 
 ## Conventions
 
