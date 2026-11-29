@@ -5,10 +5,10 @@
 
 # @datakable/react
 
-**Type-safe generic data table for React: zero-config by default, headless when you need it.**
+**React bindings for DataKable: a type-safe `useDataTable` hook and `<DataTable />`, headless when you need it.**
 
-`useDataTable({ data })` sorts, filters, searches and paginates, with columns derived from the
-data. Column keys are dot-paths of your row type, so a typo is a compile error, and every problem
+`useDataTable({ data, features })` runs the features you pass over your rows and re-renders on
+change. Column keys are dot-paths of your row type, so a typo is a compile error, and every problem
 is a `DK_*` diagnostic that says where, what the table did instead, and how to fix it.
 
 [![npm version](https://img.shields.io/npm/v/%40datakable%2Freact?color=cb3837&logo=npm)](https://www.npmjs.com/package/@datakable/react)

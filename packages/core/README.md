@@ -5,11 +5,11 @@
 
 # @datakable/core
 
-**Type-safe generic data table for React: zero-config by default, headless when you need it.**
+**The headless, framework-agnostic core of DataKable: a type-safe table store and row pipeline, no React.**
 
-`useDataTable({ data })` sorts, filters, searches and paginates, with columns derived from the
-data. Column keys are dot-paths of your row type, so a typo is a compile error, and every problem
-is a `DK_*` diagnostic that says where, what the table did instead, and how to fix it.
+`createTable({ data, features })` runs the features you pass (filters, search, sorting,
+pagination) over your rows. Column keys are dot-paths of your row type, so a typo is a compile
+error, and every problem is a `DK_*` diagnostic that says where, what the table did instead, and how to fix it.
 
 [![npm version](https://img.shields.io/npm/v/%40datakable%2Fcore?color=cb3837&logo=npm)](https://www.npmjs.com/package/@datakable/core)
 [![npm downloads](https://img.shields.io/npm/dm/%40datakable%2Fcore?color=cb3837)](https://www.npmjs.com/package/@datakable/core)
