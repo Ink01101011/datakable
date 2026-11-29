@@ -37,8 +37,8 @@ Each point is checked by a test, a budget or a script in this repository.
   slices: the release gate (`pnpm check:budgets`) fails a longest task over 50 ms, and a type,
   sort or page response at 10k rows of 100 ms or more, under a 4x CPU throttle
   ([`budgets/interaction.budget.test.ts`](budgets/interaction.budget.test.ts); shared CI runners
-  print these timings instead of failing on them). In 17 runs of the 2.3.0 release gate on
-  Node 22 the longest task read at most 49 ms (median of 5 processes): 32 to 34 ms sorting
+  print these timings instead of failing on them). In 21 runs of the 2.3.0 release gate on
+  Node 22 the longest task read at most 49 ms (median of 5 processes): 31 to 34 ms sorting
   100k rows by name, 42 to 49 ms for the first query over 100k cells of 300 words.
 - **A bundle size that cannot creep.** Each entry point has a gzip size limit that CI enforces
   ([`scripts/size-limits.mjs`](scripts/size-limits.mjs)); raising one needs a stated reason. In
