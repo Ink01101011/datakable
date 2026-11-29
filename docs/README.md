@@ -4,8 +4,49 @@ DataKable is a type-safe generic data table for React: zero-config by default, h
 need it. `useDataTable({ data })` sorts, filters, searches and paginates, with columns derived from
 the data; column keys are dot-paths of your row type, so a typo is a compile error; and every
 problem becomes a diagnostic with a stable `DK_*` code, the exact location and a concrete fix. This
-is the central index of the docs for version 1.0: every guide, example and troubleshooting page is
-linked from here.
+is the central index of the docs: every guide, example and troubleshooting page is linked from
+here.
+
+**New in 2.3:** faster search keystrokes, less memory for string sorts and `contains` filters, and
+more combinations held to the 5 MB memory budget, with no API change and nothing to do on
+upgrade. See [What's new in 2.3](whats-new-in-2.3.md).
+
+## What you can rely on
+
+Each point is checked by a test, a budget or a script in the repository.
+
+- **At most 5 MB of table state at 100,000 rows.** CI fails when a memory scenario (filters,
+  sorts, searches, zero-config tables) keeps more than 5 MB beyond the data:
+  [`budgets/memory.budget.test.ts`](../budgets/memory.budget.test.ts), 26 scenarios, the largest
+  reading 4.73 MB. The scenarios, their readings and the combinations not held yet (#135) are
+  listed in [Performance](how-to-use/performance.md#budgets).
+- **No task over 50 ms.** Building the search index and sorting strings at 100k rows run in
+  slices: the release gate (`pnpm check:budgets`) fails a longest task over 50 ms, and a type,
+  sort or page response at 10k rows of 100 ms or more, under a 4x CPU throttle
+  ([`budgets/interaction.budget.test.ts`](../budgets/interaction.budget.test.ts); shared CI runners
+  print these timings instead of failing on them). In 22 runs of the 2.3.0 release gate on
+  Node 22 the longest task read at most 49 ms (median of 5 processes): 31 to 34 ms sorting
+  100k rows by name, 42 to 49 ms for the first query over 100k cells of 300 words.
+- **A bundle size that cannot creep.** Each entry point has a gzip size limit that CI enforces
+  ([`scripts/size-limits.mjs`](../scripts/size-limits.mjs)); raising one needs a stated reason. In
+  2.3.0, without React and the dependencies: 14.81 KB for `createTable` from `@datakable/core`,
+  36.29 KB for `<DataTable />` with every feature
+  ([all entries](how-to-use/performance.md#budgets)).
+- **Exact results.** What the table caches between keystrokes and data versions (search scores
+  and words, collation ranks, `contains` folds) is tested against a table computed from scratch,
+  over randomised sequences of edits. The search engine upgrade is tested against results
+  recorded with the previous version
+  ([`ex-search-2.2.test.ts`](../packages/core/src/features/search/ex-search-2.2.test.ts)).
+- **Typed, documented diagnostics.** Every `DK_*` code has a section in the
+  [diagnostics reference](how-to-fix/errors.md) with a real example, and a test fails when
+  one is missing. Type errors are checked by type tests (`*.test-d.ts`).
+- **Headless, React or server.** `datakable` loads and runs without React and under React Server
+  Components (`pnpm check:pkg`), and CI loads the packed packages on Node 18.18, the lowest
+  supported version; see [Entry points](how-to-use/entry-points.md) and
+  [Server rendering (SSR)](how-to-use/ssr.md).
+- **Docs that compile.** Every TypeScript example in these docs and the READMEs is compiled
+  against the built packages, and a test fails when a page and its example file differ
+  ([below](#contributing-to-the-docs)).
 
 ## Start here
 
@@ -88,9 +129,15 @@ Each package README is the API reference for that package:
 - [`@datakable/core`](../packages/core/README.md) — the headless, framework-agnostic table store,
   features, diagnostics and `explain()`.
 
+The READMEs keep one example per topic; the full notes they link to are the
+[`datakable` reference](packages/datakable.md), the [`@datakable/react` reference](packages/react.md)
+and the [`@datakable/core` reference](packages/core.md). Working on the repository itself (commands,
+conventions, releasing): [Contributing](contributing.md).
+
 DataKable follows semantic versioning from 1.0: a breaking change to the public API, including a
 `DK_*` code's meaning, ships only in a new major version. `core`, `react` and `datakable` always
-share one version.
+share one version. What each release changed: [What's new in 2.3](whats-new-in-2.3.md), and the
+[changelog](../packages/datakable/CHANGELOG.md).
 
 ## Contributing to the docs
 

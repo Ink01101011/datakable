@@ -2966,10 +2966,13 @@ Emitted only by a production build, which prints no text; this is the text `data
 
 **Problem.** An error was thrown from DataKable's own code: likely a DataKable bug (or a plugin wired incorrectly). The operation's fallback is applied and the table keeps working. The fix carries a prefilled GitHub issue link (version, operation, slot, error name; never values). The classifier reads the top stack frame: when DataKable is inlined into an app bundle (or a shared Vite chunk) its frames cannot be attributed, so a bundled production build reports these as [`DK_UNKNOWN`](#dk_unknown). The error message is redacted as a value (`string(N)` under `'safe'` / `'keys'`).
 
+Work that the table does between pipeline runs is reported here too, in development and once per table: the ids that a [`contains` filter](../how-to-use/column-filters.md#what-a-contains-filter-keeps) makes between keystrokes. It calls none of your code, so only a bug in DataKable or an allocation that fails makes it throw. The report reads `operation pipeline:step at columnFilters` and carries the error as `context.cause`. The work stops and is not started again for the same data: the column keeps what it had (a folded string per row), every result stays the same, and new data is given the work again. A production build reports nothing for it.
+
 **Common causes.**
 
 - A bug in DataKable.
 - A plugin calling internal APIs in an unsupported way.
+- An allocation that failed inside DataKable's code (the page is out of memory).
 
 **Fix.**
 

@@ -38,7 +38,7 @@ try {
   const modules = join(dir, 'node_modules')
   const own = join(modules, '@datakable', 'core')
   mkdirSync(own, { recursive: true })
-  // Copied, not linked: a link resolves `ex-search` from the real package (the installed 2.x).
+  // Copied, not linked: a link resolves `ex-search` from the real package (the installed 2.2.0).
   cpSync(join(core, 'package.json'), join(own, 'package.json'))
   cpSync(join(core, 'dist'), join(own, 'dist'), { recursive: true })
   for (const dep of ['exsorted', 'kk-debounce']) {

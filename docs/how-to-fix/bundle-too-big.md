@@ -17,19 +17,23 @@ install and development code that a production build should remove.
   esbuild's `--metafile`) to see the share of `@datakable/*`, `ex-search`, `exsorted` and
   `kk-debounce`.
 
-For reference, CI holds DataKable's own code (minified + gzip, production, without its
-dependencies and React) to these budgets:
+For reference, CI fails when an entry of DataKable's own code (minified + gzip, production,
+without its dependencies and React) grows past its size limit in
+[`scripts/size-limits.mjs`](../../scripts/size-limits.mjs); raising a limit needs a stated reason.
+`pnpm size` prints each entry's size against its limit and against the design spec's target,
+which is not enforced: the entries with features are above it. In 2.3.0:
 
-| Import | Budget |
-|---|---|
-| `@datakable/core`: `createTable` | ≤ 15 KB |
-| `@datakable/core`: `createTable` + `columnFilters` + `sorting` + `pagination` | ≤ 24 KB |
-| `datakable`: `createTable` (default preset) | ≤ 27 KB |
-| `datakable/react`: `useDataTable` (default preset) | ≤ 28.5 KB |
-| `datakable/react`: `<DataTable />` (default preset) | ≤ 32.5 KB |
+| Import | Size | Limit (CI) | Spec target |
+|---|---|---|---|
+| `@datakable/core`: `createTable` | 14.81 KB | 15 KB | ≤ 15 KB |
+| `@datakable/core`: `createTable` + `columnFilters` + `sorting` + `pagination` | 26.14 KB | 26.25 KB | ≤ 24 KB |
+| `datakable`: `createTable` (default preset) | 30.67 KB | 30.75 KB | ≤ 27 KB |
+| `datakable/react`: `useDataTable` (default preset) | 32.37 KB | 32.5 KB | ≤ 28.5 KB |
+| `datakable/react`: `<DataTable />` (default preset) | 36.29 KB | 36.5 KB | ≤ 32.5 KB |
 
-The dependencies add about 3.7 KB for search (`ex-search`), 0.8 KB for search typing
-(`kk-debounce`) and 1.2–2.4 KB for sorting (`exsorted`), gzip.
+The dependencies add, gzip: 8.75 KB for search (ex-search 2.2.0's `ExSearch` and `Scorer`),
+0.72 KB for search typing (`kk-debounce`) and 2.90 KB for sorting (`exsorted`'s tim, radix and
+counting sorts).
 
 ## Fix: install only what you use
 

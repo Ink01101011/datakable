@@ -19,6 +19,9 @@ function counting() {
 const ranks = (values: readonly unknown[], prev?: Ranked, collator = real as Intl.Collator) =>
   runJob(() => collationRanks(values, collator, prev?.state))
 
+/** The ranks from 0, a missing value as `NaN` (#135: ranks are kept from 1, missing as 0). */
+const decoded = (r: Ranked) => Array.from(r.ranks, (k) => (k === 0 ? Number.NaN : k - 1))
+
 /** A seeded PRNG (mulberry32): the property runs are reproducible. */
 function rng(seed: number) {
   let s = seed >>> 0
@@ -55,7 +58,69 @@ const POOL = [
 describe('collationRanks (#95, #97)', () => {
   it('ranks are dense, collator-equal strings share one, missing values are NaN', () => {
     const r = ranks(['b', 'a01', null, 'a1', 'c', undefined, Number.NaN, 'b']) as Ranked
-    expect(Array.from(r.ranks)).toEqual([1, 0, Number.NaN, 0, 2, Number.NaN, Number.NaN, 1])
+    expect(decoded(r)).toEqual([1, 0, Number.NaN, 0, 2, Number.NaN, Number.NaN, 1])
+  })
+
+  // #135: the narrowest unsigned width for the distinct count, ranks from 1 and a missing value 0
+  // (never a rank; a desc key `-rank` is never `-0`).
+  it('ranks take the narrowest width for the distinct count, from 1, missing as 0', () => {
+    const of = (d: number) => {
+      const values: unknown[] = Array.from({ length: d }, (_, i) => `v${i}`)
+      values.push(null, undefined, Number.NaN)
+      return ranks(values) as Ranked
+    }
+    for (const [d, Width] of [
+      [1, Uint8Array],
+      [255, Uint8Array],
+      [256, Uint16Array],
+      [65_535, Uint16Array],
+      [65_536, Uint32Array],
+    ] as const) {
+      const r = of(d)
+      expect(r.ranks).toBeInstanceOf(Width)
+      expect(r.state.size).toBe(d)
+      const present = Array.from(r.ranks.subarray(0, d))
+      expect(Math.min(...present)).toBe(1)
+      expect(Math.max(...present)).toBe(d)
+      expect(Array.from(r.ranks.subarray(d))).toEqual([0, 0, 0])
+    }
+    // Collator-equal strings share a rank: 300 strings, 150 distinct ranks, one byte each.
+    const pairs = Array.from({ length: 300 }, (_, i) => `a${'0'.repeat(i % 2)}${i >> 1}`)
+    const r = ranks(pairs) as Ranked
+    expect(r.ranks).toBeInstanceOf(Uint8Array)
+    expect(r.state.size).toBe(150)
+    // No string at all: every row missing.
+    expect(Array.from((ranks([null, undefined]) as Ranked).ranks)).toEqual([0, 0])
+  })
+
+  it('a new data version changes the width when the distinct count crosses a boundary', () => {
+    const next = rng(135)
+    /** `n` rows over exactly `d` distinct strings (the first `d` rows), then repeats and nulls. */
+    const column = (d: number, n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        i < d ? `k${i}` : next() < 0.05 ? null : `k${Math.floor(next() * d)}`,
+      )
+    let values: unknown[] = column(250, 2000)
+    let prev = ranks(values) as Ranked
+    expect(prev.ranks).toBeInstanceOf(Uint8Array)
+    // Grow past 255 and 65,535 distinct (rows appended), then shrink back (rows replaced).
+    for (const [d, Width, grow] of [
+      [400, Uint16Array, true],
+      [70_000, Uint32Array, true],
+      [3000, Uint16Array, false],
+      [200, Uint8Array, false],
+    ] as const) {
+      const extra = column(d, d + 500)
+      const edited = grow ? [...values, ...extra] : extra
+      edited[3] = 'new string'
+      const warm = ranks(edited, prev) as Ranked
+      const cold = ranks(edited) as Ranked
+      expect(warm.ranks).toBeInstanceOf(Width)
+      expect(cold.ranks).toBeInstanceOf(Width)
+      expect(decoded(warm)).toEqual(decoded(cold))
+      values = edited
+      prev = warm
+    }
   })
 
   it('a present value that is not a string gives null', () => {
@@ -92,7 +157,9 @@ describe('collationRanks (#95, #97)', () => {
         if (next() < 0.05) values = values.filter((v) => typeof v !== 'string') // all removed
         const warm = ranks(values, prev) as Ranked
         const cold = ranks(values) as Ranked
-        expect(Array.from(warm.ranks)).toEqual(Array.from(cold.ranks))
+        expect(decoded(warm)).toEqual(decoded(cold))
+        expect(warm.ranks.constructor).toBe(cold.ranks.constructor)
+        expect(warm.state.size).toBe(cold.state.size)
         prev = warm
       }
     }
@@ -115,22 +182,22 @@ describe('collationRanks (#95, #97)', () => {
     })
     const expected = values.map((v) => (v === null ? Number.NaN : rankOf.get(v)))
     const r = ranks(values) as Ranked
-    expect(Array.from(r.ranks)).toEqual(expected)
+    expect(decoded(r)).toEqual(expected)
     const edited = values.slice(10)
     edited.push('x5', 'x0005', 'new')
     const warm = ranks(edited, r) as Ranked
-    expect(Array.from(warm.ranks)).toEqual(Array.from((ranks(edited) as Ranked).ranks))
+    expect(decoded(warm)).toEqual(decoded(ranks(edited) as Ranked))
   })
 
   it('never mutates the previous state (a cancelled job leaves it usable)', () => {
     const a = ranks(['b', 'a', 'c']) as Ranked
     const json = (r: Ranked) =>
-      JSON.stringify([r.state.values, Array.from(r.state.ranks), r.state.reps])
+      JSON.stringify([r.state.values, Array.from(r.state.ranks), r.state.size])
     const snapshot = json(a)
     const b = ranks(['x', 'a', 'c', 'b0'], a) as Ranked
     expect(json(a)).toBe(snapshot)
-    expect(Array.from((ranks(['c', 'b', 'x'], a) as Ranked).ranks)).toEqual([1, 0, 2])
-    expect(Array.from((ranks(['b', 'x'], b) as Ranked).ranks)).toEqual([0, 1])
+    expect(decoded(ranks(['c', 'b', 'x'], a) as Ranked)).toEqual([1, 0, 2])
+    expect(decoded(ranks(['b', 'x'], b) as Ranked)).toEqual([0, 1])
   })
 
   it('a one-row edit makes O(log d) collator calls, not a cold sort (#95)', () => {
@@ -171,8 +238,8 @@ describe('collationRanks (#95, #97)', () => {
     const c = counting()
     const r = ranks(values, undefined, c as unknown as Intl.Collator) as Ranked
     expect(c.calls).toBe(sortOnly.calls)
-    expect(r.ranks[0]).toBe(0)
-    expect(r.ranks[1]).toBe(7919 % d)
+    expect(decoded(r)[0]).toBe(0)
+    expect(decoded(r)[1]).toBe(7919 % d)
     const two = counting()
     ranks(['b', 'a'], undefined, two as unknown as Intl.Collator)
     expect(two.calls).toBe(1)

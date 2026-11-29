@@ -1,9 +1,9 @@
 name: CI
 
+# Started by hand only: the gate runs on the maintainer's machine with `pnpm ci:local`
+# (scripts/ci-local.mjs runs these same steps on the Node in .nvmrc).
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}

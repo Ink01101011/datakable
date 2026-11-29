@@ -199,7 +199,8 @@ one scan of the keys:
 - A single column of safe-integer keys (numbers, `Date`s) with the default comparator: `tim` when
   nearly sorted, `counting` when the key range is at most 4 × n (and at most 1,000,000), `radix`
   for a wide range from 10,000 rows, `tim` otherwise.
-- Strings, floats, several sort keys or a `sortFn`: `native` (`Array.prototype.sort`, stable).
+- Strings (below 10,000 rows: see the next item), floats, several sort keys or a `sortFn`:
+  `native` (`Array.prototype.sort`, stable).
 - From 10,000 rows, a string column is first turned into collation ranks (integer keys) by a
   time-sliced job; meanwhile the row model shows the previous order with `status: 'pending'`.
   The first string sort on a page also builds the collator, which loads the browser's collation
@@ -207,7 +208,13 @@ one scan of the keys:
   on top of it.
   A new `data` array re-ranks only what changed: the strings the column already had keep their
   ranks, and only new strings are compared with the collator, so a one-row edit (or the same rows
-  in a new array) costs far less than the first sort.
+  in a new array) costs far less than the first sort. While the column is sorted, its ranks are
+  kept: 1 byte per row for up to 255 distinct strings, 2 bytes up to 65,535, 4 bytes above
+  (2.3.0; 8 bytes before), and no array of the column's distinct strings (2.3.0).
+  A sort by that one column sorts its ranks as integer keys, with the rules of the first item:
+  usually `counting`, which from 2.3.0 counts the ranks where they are, so sorting the column the
+  other way, or again after a filter changes, compares no string. A sort by several columns
+  compares the ranks of each string column with `native`.
 
 A named algorithm forces it: `radix` and `counting` need a single column of safe-integer keys and
 fall back to `auto` otherwise (`DK_OPTION_NO_EFFECT`). A function receives a copy of the row
