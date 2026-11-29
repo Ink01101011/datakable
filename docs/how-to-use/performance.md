@@ -139,7 +139,7 @@ What changed in 2.3.0:
   that keystroke takes 0.4 ms (2.1 ms when they were widened, 1.5 ms in 2.2.0). A column of a
   few hundred rare texts that the sample reads once each keeps a byte per row more than its
   texts need. A band is still widened midway: rare texts, a few hundred each held by one row,
-  in about the last 256 to 340 of 100k rows next to a few frequent texts, of which the sample
+  in about the last 256 to 330 of 100k rows next to a few frequent texts, of which the sample
   reads only two or three, so the ids start at 1 byte; the next keystroke takes 1.8 ms against
   1.2 ms in 2.2.0 (tracked for a later release). Without, each row keeps its folded string
   (8 bytes per row and the strings), as every column did in 2.2.0.

@@ -23,7 +23,7 @@ Each point is checked by a test, a budget or a script in the repository.
 - **No task over 50 ms.** Building the search index and sorting strings at 100k rows run in
   slices; the release gate fails a longest task over 50 ms, and a type, sort or page response at
   10k rows of 100 ms or more, under a 4x CPU throttle
-  ([`budgets/interaction.budget.test.ts`](../budgets/interaction.budget.test.ts)). In 21
+  ([`budgets/interaction.budget.test.ts`](../budgets/interaction.budget.test.ts)). In 22
   runs of the 2.3.0 release gate on Node 22 the longest task read at most 49 ms (median of 5
   processes): 31 to 34 ms sorting 100k rows by name, 42 to 49 ms for the first query over
   100k cells of 300 words.

@@ -126,7 +126,7 @@ move the work to the server ([Server mode](how-to-use/server-mode.md)).
     (34.1 ms against 24.6 ms parsed from JSON). The next keystrokes are faster (0.3 ms against
     4.6 ms for the 218-character texts). Tracked for a later release;
   - the second keystroke over a column whose rare texts, a few hundred each held by one row, sit
-    in its last rows next to a few frequent texts (about the last 256 to 340 of 100k rows): the
+    in its last rows next to a few frequent texts (about the last 256 to 330 of 100k rows): the
     cells the table samples read only two or three of them, so the ids start at 1 byte and are
     widened midway, and that keystroke takes 1.8 ms against 1.2 ms in 2.2.0 (the first and third
     are faster). Tracked for a later release;
