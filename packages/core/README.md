@@ -1,42 +1,97 @@
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Ink01101011/datakable/main/docs/assets/hero-sort-memory-light.png">
+  <img alt="DataKable 2.3.0 against 2.2.0: a sort by name over 100,000 rows keeps 0.94 MB instead of 1.87 MB, and the first sort takes as long as before (248 against 251 ms)." src="https://raw.githubusercontent.com/Ink01101011/datakable/main/docs/assets/hero-sort-memory-dark.png" width="100%">
+</picture>
+
 # @datakable/core
+
+**Type-safe generic data table for React: zero-config by default, headless when you need it.**
+
+`useDataTable({ data })` sorts, filters, searches and paginates, with columns derived from the
+data. Column keys are dot-paths of your row type, so a typo is a compile error, and every problem
+is a `DK_*` diagnostic that says where, what the table did instead, and how to fix it.
 
 [![npm version](https://img.shields.io/npm/v/%40datakable%2Fcore?color=cb3837&logo=npm)](https://www.npmjs.com/package/@datakable/core)
 [![npm downloads](https://img.shields.io/npm/dm/%40datakable%2Fcore?color=cb3837)](https://www.npmjs.com/package/@datakable/core)
 [![types: TypeScript](https://img.shields.io/npm/types/%40datakable%2Fcore?logo=typescript&logoColor=white)](https://www.npmjs.com/package/@datakable/core)
 [![license: MIT](https://img.shields.io/npm/l/%40datakable%2Fcore)](https://github.com/Ink01101011/datakable/blob/main/LICENSE)
 
-The headless, framework-agnostic core of DataKable: a table store, a row pipeline built from
-features (column filters, validity, search, sorting, pagination), data modes, schema validation,
-diagnostics and `explain()`. No React. For React, use [`datakable/react`](https://github.com/Ink01101011/datakable/tree/main/packages/datakable) or
-[`@datakable/react`](https://github.com/Ink01101011/datakable/tree/main/packages/react).
+[Quick start](#quick-start) · [Docs](https://github.com/Ink01101011/datakable/blob/main/docs/README.md) · [Examples](https://github.com/Ink01101011/datakable/blob/main/docs/examples/README.md) ·
+[What's new in 2.3](https://github.com/Ink01101011/datakable/blob/main/docs/whats-new-in-2.3.md) · [Contributing](https://github.com/Ink01101011/datakable/blob/main/README.md#contributing)
 
-> The public API has been stable since 1.0 and follows semantic versioning. Guides,
-> examples and troubleshooting: the [documentation](https://github.com/Ink01101011/datakable/blob/main/docs/README.md).
+This package is the headless, framework-agnostic core: a table store, a row pipeline built from
+features (column filters, validity, search, sorting, pagination), data modes, schema validation,
+diagnostics and `explain()`. No React. For React, use
+[`datakable/react`](https://github.com/Ink01101011/datakable/tree/main/packages/datakable) or
+[`@datakable/react`](https://github.com/Ink01101011/datakable/tree/main/packages/react). The full
+notes behind each section below are in the
+[`@datakable/core` reference](https://github.com/Ink01101011/datakable/blob/main/docs/packages/core.md).
+
+## See it work
+
+[`see-it-work.mjs`](https://github.com/Ink01101011/datakable/blob/main/docs/examples/see-it-work.mjs) builds a `datakable` table of four
+users, two of them with `id: 3`, filters it to Bangkok and sorts it by age, then asks
+`explainRow(2)` where Anan went. Its output on Node 22 (development build), copied from a run:
+
+```text
+✖ [DataKable table#1] DK_DUPLICATE_ROW_KEY: rowKey "id" is not unique: rows #2, #3 share id = 3
+    where   row #3 (key 3)
+    impact  1 row renders with fallback keys (3#1) — updates may hit the wrong row
+    fix     1. rowKey: 'name' (unique in all 4 rows)
+            2. rowKey: 'age' (unique in all 4 rows)
+    docs    https://github.com/Ink01101011/datakable/blob/main/docs/errors.md#dk_duplicate_row_key
+    context trigger=api:setColumnFilter run=1 phase=ssr
+[ 'Niran', 'Mali', 'Ploy' ]
+row 2 · data index 1 · run 2
+  – schema        no schema
+  ✗ columnFilters city equals string(7) → string(10) fails   ← removed here
+  · validity      not reached
+  · search        not reached
+  · sorting       not reached
+  · pagination    not reached
+  fix             setColumnFilter('city', undefined) or resetColumnFilters()
+```
+
+## Quick start
 
 ```bash
 npm install @datakable/core
 ```
 
-**Bundler requirement:** core reads `process.env.NODE_ENV` directly so bundlers can fold it to a
-constant and remove development-only checks, tracing and message text from production builds.
-Vite, webpack, Next.js, Rollup (`@rollup/plugin-replace`) and esbuild
-(`--define:process.env.NODE_ENV='"production"'`) all replace it. Without a replacement, unbundled
-browser code throws `ReferenceError: process is not defined`, as React and Redux do. Node needs
-nothing beyond Node.js `>=18.18`. The types need TypeScript `>=5.4`.
+<details>
+<summary>Bundler requirement, Node and TypeScript</summary>
 
-## Contents
+Core reads `process.env.NODE_ENV` so bundlers can remove development-only checks, tracing and
+message text from production builds; unbundled browser code without a replacement throws
+`ReferenceError: process is not defined`. Node.js `>=18.18`, TypeScript `>=5.4`
+([details](https://github.com/Ink01101011/datakable/blob/main/docs/packages/core.md#install)).
 
-- [Zero-config](#zero-config)
-- [Features](#features)
-- [Columns](#columns)
-- [Schema validation](#schema-validation)
-- [Server mode](#server-mode)
-- [Status model](#status-model)
-- [Diagnostics](#diagnostics)
-- [explain() and explainRow()](#explain-and-explainrow)
-- [Table API](#table-api)
+</details>
 
-## Zero-config
+## Without / With
+
+| Without DataKable | With DataKable |
+| --- | --- |
+| Every feature bundled whether used or not | One entry per feature; the table's type has only what you installed |
+| Bad rows break the table or vanish | `withSchema()` drops, flags or throws, and lists them in `getInvalidRows()` |
+| The table shows fewer rows and nothing says why | `explainRow(key)` names the step that removed a row |
+
+## What you get
+
+- A table store with immutable snapshots, `subscribe` and a typed row model.
+- Features you install one by one, each from its own entry point.
+- Client or server mode per feature, with a `fetcher` that keeps the last good rows on failure.
+- A `DK_*` diagnostic for every problem, with redaction, and `explain()` / `explainRow(key)`.
+- A status model that never changes silently.
+
+## Reference
+
+- [Zero-config](#zero-config) · [Features](#features) · [Columns](#columns) ·
+  [Schema validation](#schema-validation) · [Server mode](#server-mode) ·
+  [Status model](#status-model) · [Diagnostics](#diagnostics) ·
+  [explain() and explainRow()](#explain-and-explainrow) · [Table API](#table-api)
+
+### Zero-config
 
 `datakable`'s `createTable({ data })` installs the default preset, derives the columns from the
 data (the union of keys over the first 50 rows) and infers the row type:
@@ -73,11 +128,10 @@ unsubscribe()
 table.destroy()
 ```
 
-## Features
+### Features
 
-`@datakable/core`'s own `createTable` installs **no** features, so a bare import stays small. Each
-feature has its own entry point, and the table's type contains only the state and methods of the
-features you installed:
+`@datakable/core`'s own `createTable` installs **no** features; each has its own entry point
+([every feature, its state and API](https://github.com/Ink01101011/datakable/blob/main/docs/packages/core.md#features)):
 
 ```ts
 import { createTable } from '@datakable/core'
@@ -101,35 +155,6 @@ void table.setSearch
 table.toggleSort('nope')
 ```
 
-| Entry | Feature | State slice | API |
-| --- | --- | --- | --- |
-| `@datakable/core/column-filters` | `columnFilters({ mode })` | `columnFilters`: one filter per column | `setColumnFilter(id, filter)`, `resetColumnFilters()` |
-| `@datakable/core/validity` | `validity()` | `validity`: `'all' \| 'valid' \| 'invalid'` | `setValidity(value)` |
-| `@datakable/core/search` | `search({ threshold, fuzzyMaxDistance, fuzzyMaxRows, caseSensitive, typing, mode, searchFn })` | `search`: `{ input, query, status, error? }` | `setSearch(q)`, `flushSearch()`, `cancelSearch()`, `clearSearch()` |
-| `@datakable/core/sorting` | `sorting({ locale, algorithm, debug, mode })` | `sorting`: `{ by: { id, desc }[] }` | `toggleSort(id, { multi })`, `setSorting(by)`, `clearSorting()`, `getSortDirection(id)` |
-| `@datakable/core/pagination` | `pagination({ pageSize, autoResetPageIndex, mode })` | `pagination`: `{ pageIndex, pageSize }` | `setPageIndex`, `setPageSize`, `nextPage`, `prevPage`, `getPageCount`, `canNextPage`, `canPrevPage` |
-
-The features are also exported from `@datakable/core` itself. The pipeline always runs
-`filter (columnFilters, validity) → search → sort → paginate`, whatever order you list them in.
-
-- **Column filters:** `equals`, `contains` (case-insensitive, NFC-normalised), `in`, `range`
-  (number / bigint / Date, inclusive) and `custom` (`fn(value, filterValue, row)`). Filters AND
-  together; an array cell matches when any element matches.
-- **Search:** fuzzy matching over the formatted cell values. When a column declares
-  `search: weight`, only columns with a weight are searched; otherwise the columns of strings,
-  numbers and booleans are, at weight 1 (a column of dates, arrays or objects needs a weight;
-  `DK_SEARCH_COLUMN_SKIPPED` in development). `input` follows the keyboard,
-  `query` is the applied value; `typing` sets `immediate` / `debounce` / `throttle`, `wait`,
-  `minLength` and `commitOn: 'enter'`. `setSearch` / `flushSearch` return a promise of
-  `{ status: 'applied' | 'superseded' | 'error' }` and never reject. A `searchFn` replaces the
-  built-in matching (sync or async; the previous results stay while it runs). Wrap it with
-  `withSearchFn()` from `@datakable/core/search-async`, so client search does not bundle the
-  async engine: `search({ searchFn: withSearchFn(async ({ query, signal }) => …) })`.
-- **Sorting:** asc → desc → none; nulls, `NaN` and invalid dates always last; strings with
-  `Intl.Collator` (numeric). `algorithm: 'auto'` (default) picks a stable algorithm per sort.
-- **Pagination:** `setPageSize` keeps the first visible row on screen; the page index resets when
-  search, filters or sort change (`autoResetPageIndex`) and is clamped when rows shrink.
-
 To install the whole preset with core, pass it:
 
 ```ts
@@ -144,14 +169,10 @@ const table = createTable({ data: users, features: defaultFeatures })
 table.toggleSort('name')
 ```
 
-`defaultFeatures` is one set of instances; `createDefaultFeatures()` returns fresh ones (so tables
-do not share a feature's caches). Custom features use the same contract as the built-ins:
-`defineFeature({ name, stage, options, initialState, createApi, rowModel, interceptors })`.
+### Columns
 
-## Columns
-
-`columns` is optional. Each column is typed against the row type: `key` is a dot-path of the row
-(depth 4), and the column's value type drives `filter`, `cell`, `format` and `sortFn`.
+`columns` is optional; `key` is a dot-path of the row, typed against it
+([column fields](https://github.com/Ink01101011/datakable/blob/main/docs/packages/core.md#columns)):
 
 ```ts
 import { createTable } from '@datakable/core'
@@ -190,16 +211,10 @@ table.setColumnFilter('age', { type: 'range', value: { min: 18, max: 65 } })
 table.setColumnFilter('name', { type: 'range', value: { min: 1 } })
 ```
 
-Other column fields: `cell` (custom render; `R` is `ReactNode` in React), `sortable`, `sortFn`,
-`sortBy`, `invalidCell`. Values without a renderer go through the default formatter (`null` →
-`''`, dates `toLocaleString()`, arrays of primitives joined). [Reading type errors](https://github.com/Ink01101011/datakable/blob/main/docs/how-to-fix/reading-type-errors.md)
-explains the compile errors these rules produce.
+### Schema validation
 
-## Schema validation
-
-Pass any [Standard Schema](https://standardschema.dev) (zod, valibot, arktype, …) wrapped with
-`withSchema()` from `@datakable/core/schema`, and the row type is its output. Validation is an
-opt-in import, so a table without a schema does not bundle it:
+Any [Standard Schema](https://standardschema.dev), wrapped with `withSchema()`
+([the three modes](https://github.com/Ink01101011/datakable/blob/main/docs/packages/core.md#schema-validation)):
 
 ```ts
 import { createTable, type StandardSchemaV1 } from '@datakable/core'
@@ -230,21 +245,11 @@ table.setValidity('invalid') // only the flagged rows
 console.log(table.getInvalidRows()) // [{ index, raw, issues }] in every mode
 ```
 
-`invalidRows: 'drop'` (default) removes invalid rows, `'flag'` keeps them as rows with
-`valid: false`, and `'throw'` throws `DatakableSchemaError`. Every mode reports
-`DK_SCHEMA_INVALID_ROW` and lists the rows in `getInvalidRows()`. An async schema sets
-`status: 'validating'` while it runs.
+### Server mode
 
-## Server mode
-
-Every pipeline feature takes `mode: 'client' | 'server'`. Server steps must form a prefix of the
-pipeline (server filter + search, then client sort + paginate is fine; server paginate before
-client search is not) — a violation throws `DatakableConfigError` (`DK_MODE_ORDER`) at creation
-(a development check).
-
-With a `fetcher`, the table loads its own data. The server source is an opt-in import: wrap the
-fetcher with `withFetcher()` from `@datakable/core/server`, so a table without one does not bundle
-it:
+Every pipeline feature takes `mode: 'client' | 'server'`; with a `fetcher` wrapped by
+`withFetcher()` the table loads its own data
+([the rules](https://github.com/Ink01101011/datakable/blob/main/docs/packages/core.md#server-mode)):
 
 ```ts
 import { createTable, type FetchResult } from '@datakable/core'
@@ -285,15 +290,6 @@ const { status } = await table.refetch() // 'applied' | 'superseded' | 'error'
 console.log(status)
 ```
 
-- The fetcher receives only the state of the server-mode features (`query`, `filters`, `sort`,
-  `pageIndex`, `pageSize`) and a `signal`. It runs at creation and whenever that state changes.
-- Requests go through one async control: latest wins, superseded requests are aborted, `timeout`
-  applies, and the result is validated (`DK_FETCH_BAD_RESPONSE` for a missing `rows`, or
-  `rowCount < rows.length`). Returned rows go through `schema` and the data checks.
-- A failure (`DK_FETCH_FAILED`, `DK_ASYNC_TIMEOUT`) keeps the previous rows and sets
-  `status: 'error'`. `refetch()` retries with the current params; it never rejects.
-- A `fetcher` without any server-mode feature throws `DK_FETCHER_WITHOUT_SERVER_MODE`.
-
 Without a fetcher, core only holds the server-mode state and you pass each page in:
 
 ```ts
@@ -318,34 +314,11 @@ table.subscribe((state) => {
 })
 ```
 
-## Status model
+### Status model
 
-`getRowModel()` returns `{ rows, filteredCount, totalCount, status, isInitialLoad }`. `rows` holds
-the visible page only; `filteredCount` counts the rows after filter and search; `totalCount` the
-rows after ingest.
-
-| `status` | Meaning |
-| --- | --- |
-| `'idle'` | the row model is current |
-| `'validating'` | an async schema is running |
-| `'pending'` | a search debounce is waiting, time-sliced work (search index, string sort over large data) is running, or async work waits for the client after SSR (`createDeferred`) |
-| `'searching'` | an async `searchFn` request is in flight |
-| `'fetching'` | a `fetcher` request is in flight (initial load, or a page / sort / filter / query change in server mode) |
-| `'error'` | a diagnostic affected the row model; the last good row model is shown |
-
-When activities overlap, the most specific one wins: `error` > `fetching` > `searching` >
-`validating` > `pending` > `idle`. So a `refetch()` after a failed fetch keeps `status: 'error'`
-until a request applies; await the promise `refetch()` returns to follow the retry. A cell-level
-problem handled inside a step (a throwing `format`, `DK_FILTER_TYPE_MISMATCH`) is reported as a
-diagnostic and leaves the status as it was.
-
-`isInitialLoad` is `true` until the table has had rows to show for the first time (data given at
-creation, or the first fetcher / `searchFn` result applied). It never goes back to `true`, and an
-empty result counts as loaded. If the first request fails, `status` is `'error'` while
-`isInitialLoad` stays `true`.
-
-**Status is never silent:** every change of `status` or `isInitialLoad` produces a new row model
-and notifies subscribers, so a UI bound to `getRowModel()` always shows what the table is doing.
+`getRowModel()` returns `{ rows, filteredCount, totalCount, status, isInitialLoad }`; every change
+of `status` or `isInitialLoad` notifies subscribers
+([every status](https://github.com/Ink01101011/datakable/blob/main/docs/packages/core.md#status-model)):
 
 ```ts
 import type { RowModel } from '@datakable/core'
@@ -365,14 +338,11 @@ export function view<T>(model: RowModel<T>) {
 }
 ```
 
-## Diagnostics
+### Diagnostics
 
-Every problem the table detects is a `Diagnostic`: a stable `code` (`DK_*`, public API, never
-reused), `level`, `problem`, `where` (column, feature, option or row), `impact` (what the table did
-instead), `fix` (computed from your data, best first), `docs`, redacted `details`, a `context`
-(table name, trigger, pipeline run, phase) and a `fingerprint` for grouping. Data and runtime
-problems never throw: the table falls back to the last good state. Configuration mistakes (for
-example `DK_MODE_ORDER`, an invalid option) throw `DatakableConfigError` at creation.
+Every problem is a `Diagnostic` with a stable `DK_*` code, `where`, `impact` and a `fix`; data
+problems never throw
+([sinks, redaction, production text](https://github.com/Ink01101011/datakable/blob/main/docs/packages/core.md#diagnostics)):
 
 ```ts
 import { createTable, type Diagnostic } from '@datakable/core'
@@ -397,29 +367,16 @@ const table = createTable({
 for (const d of table.getDiagnostics()) console.log(d.code, d.where, d.fix)
 ```
 
-- **Sinks:** `onDiagnostic` receives every diagnostic. The default console sink prints one
-  collapsed group per diagnostic in development and only `error` level, on one line, in
-  production. `getDiagnostics()` keeps the last 100. Repeats of the same code and location are
-  aggregated (`context.occurrences`) and the console is rate-limited.
-- **Redaction** (`diagnostics.redact`): `'safe'` logs paths, indices, counts, value types and
-  hashed row keys (production default); `'keys'` adds raw row keys (development default); `'full'`
-  adds row values. A custom `redact(path, value)` can rewrite any field. Columns with
-  `sensitive: true` are never logged at any level (a sensitive `rowKey` is logged as
-  `[sensitive]`, not hashed), and fetcher errors are logged by name only (the original goes to
-  `onDiagnostic` as `context.cause`; `getDiagnostics()` leaves it out).
-- **Production text:** production builds keep `code`, `where`, `context` and a docs URL and drop
-  the `problem` / `impact` / `fix` text. To keep it:
-
 ```ts
 // Production builds keep code, where, context and a docs URL; the text is stripped. Import once
 // in the app entry to keep the full problem / impact / fix text in production:
 import '@datakable/core/messages'
 ```
 
-## explain() and explainRow()
+### explain() and explainRow()
 
-Both work in the browser console, in tests and on the server, and go through the same redaction as
-diagnostics:
+Both work in the browser console, in tests and on the server
+([what they return](https://github.com/Ink01101011/datakable/blob/main/docs/packages/core.md#explain-and-explainrow)):
 
 ```ts
 import { createTable, defaultFeatures } from '@datakable/core'
@@ -452,30 +409,43 @@ row SKU-042 · data index 42 · run 2
   fix             setColumnFilter('price', undefined) or resetColumnFilters()
 ```
 
-`explain()` returns the last pipeline run (rows per step, schema drops, the page, open diagnostics,
-timings when traced); `explainRow(key)` replays one row through the schema and every step and
-names the step that removed it. Both are plain objects; `String(…)` gives the report above.
+### Table API
 
-## Table API
+`getState` / `setState` / `subscribe`, `getRowModel`, `setOptions`, `getData` / `getInvalidRows`,
+`getDiagnostics`, `explain` / `explainRow`, `refetch`, `destroy`, and every option:
+[Table API](https://github.com/Ink01101011/datakable/blob/main/docs/packages/core.md#table-api).
 
-| Method | |
+## Nothing leaves your machine
+
+DataKable makes no network request of its own and sends no telemetry: the only requests are the
+ones your `fetcher` or `searchFn` makes
+([how this was checked](https://github.com/Ink01101011/datakable/blob/main/README.md#nothing-leaves-your-machine)).
+
+## What this is, and is not
+
+A headless table store and row pipeline; not a UI (React bindings are in `@datakable/react`), and
+not a data-fetching library (server mode calls your `fetcher`).
+
+## Under the hood
+
+> The public API has been stable since 1.0 and follows semantic versioning. Guides, examples and
+> troubleshooting: the [documentation](https://github.com/Ink01101011/datakable/blob/main/docs/README.md).
+
+[What you can rely on](https://github.com/Ink01101011/datakable/blob/main/docs/README.md#what-you-can-rely-on)
+(budgets, exact results, compiled docs) and
+[Performance](https://github.com/Ink01101011/datakable/blob/main/docs/how-to-use/performance.md).
+
+## Docs
+
+| | |
 | --- | --- |
-| `getState()` / `setState(updater)` / `subscribe(listener)` | immutable snapshots; one throwing listener never stops the others |
-| `getRowModel()` | rows, counts, `status`, `isInitialLoad` |
-| `setOptions(partial)` / `getOptions()` | update `data`, `columns`, `state`, `fetcher`, `rowCount`, … |
-| `getData()` / `getInvalidRows()` | ingested data; rows that failed `schema` |
-| `getDiagnostics()` | the last 100 diagnostics |
-| `explain()` / `explainRow(key)` | why the rows are what they are |
-| `refetch()` | re-run the fetcher; never rejects |
-| `destroy()` | release listeners; later calls are no-ops (`DK_TABLE_DESTROYED`) |
+| [Documentation](https://github.com/Ink01101011/datakable/blob/main/docs/README.md) | guides, examples and troubleshooting |
+| [`@datakable/core` reference](https://github.com/Ink01101011/datakable/blob/main/docs/packages/core.md) | the full notes of this README |
+| [Diagnostics reference](https://github.com/Ink01101011/datakable/blob/main/docs/how-to-fix/errors.md) | every `DK_*` code |
 
-Options: `data`, `columns`, `rowKey` (a path or `(row) => string | number`; duplicates and missing
-keys are reported and get fallback keys), `features`, `schema` (`withSchema`, from
-`@datakable/core/schema`), `invalidRows`, `initialState`, controlled `state` + `onStateChange`,
-`interceptors`, `fetcher` (`withFetcher`, from `@datakable/core/server`), `rowCount`, `timeout`,
-`name`, `onDiagnostic`, `strict`, `diagnostics`. In development, unknown options are reported with a
-did-you-mean and invalid values throw `DatakableConfigError` naming the accepted values; production
-builds skip these checks (like the data checks and version checks) to stay small.
+## Contributing
+
+See [Contributing](https://github.com/Ink01101011/datakable/blob/main/README.md#contributing).
 
 ## License
 
