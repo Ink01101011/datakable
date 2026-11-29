@@ -79,6 +79,8 @@ if (noFloor) {
         step(`engines floor (Node ${v})`, node18, ['scripts/smoke-packed.mjs', dir], {
           shell: false,
         })
+      } else {
+        results.push({ name: 'engines floor (Node 18)', code: 'not run (pack failed)', s: '-' })
       }
     } finally {
       rmSync(dir, { recursive: true, force: true })
