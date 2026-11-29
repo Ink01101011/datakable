@@ -13,7 +13,9 @@ import { join } from 'node:path'
 
 const win = process.platform === 'win32'
 const noFloor = process.argv.includes('--no-floor')
-const want = readFileSync(new URL('../.nvmrc', import.meta.url), 'utf8').trim().replace(/^v/, '')
+const want = readFileSync(new URL('../.nvmrc', import.meta.url), 'utf8')
+  .trim()
+  .replace(/^v/, '')
 const have = process.versions.node
 if (have.split('.')[0] !== want.split('.')[0]) {
   console.error(`ci:local: Node ${have}, but .nvmrc pins ${want}. Run it on Node ${want}.`)
@@ -30,7 +32,16 @@ function step(name, cmd, args, opts = {}) {
   return code
 }
 
-for (const s of ['lint', 'build', 'typecheck', 'test', 'check:pkg', 'check:catalog', 'check:budgets', 'audit']) {
+for (const s of [
+  'lint',
+  'build',
+  'typecheck',
+  'test',
+  'check:pkg',
+  'check:catalog',
+  'check:budgets',
+  'audit',
+]) {
   if (s === 'lint') step('install --frozen-lockfile', 'pnpm', ['install', '--frozen-lockfile'])
   step(s, 'pnpm', [s])
 }
@@ -48,15 +59,26 @@ if (noFloor) {
 } else {
   const node18 = floorNode()
   if (!node18) {
-    console.error('\nci:local: no Node 18 found (set DATAKABLE_FLOOR_NODE or `mise install node@18`).')
+    console.error(
+      '\nci:local: no Node 18 found (set DATAKABLE_FLOOR_NODE or `mise install node@18`).',
+    )
     results.push({ name: 'engines floor (Node 18)', code: 'no Node 18', s: '-' })
   } else {
     const dir = mkdtempSync(join(tmpdir(), 'datakable-tarballs-'))
     try {
-      const packed = step('pack', 'pnpm', ['-r', '--filter', './packages/*', 'pack', '--pack-destination', dir])
+      const packed = step('pack', 'pnpm', [
+        '-r',
+        '--filter',
+        './packages/*',
+        'pack',
+        '--pack-destination',
+        dir,
+      ])
       if (packed === 0) {
         const v = spawnSync(node18, ['-v'], { encoding: 'utf8' }).stdout.trim()
-        step(`engines floor (Node ${v})`, node18, ['scripts/smoke-packed.mjs', dir], { shell: false })
+        step(`engines floor (Node ${v})`, node18, ['scripts/smoke-packed.mjs', dir], {
+          shell: false,
+        })
       }
     } finally {
       rmSync(dir, { recursive: true, force: true })
