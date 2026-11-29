@@ -51,6 +51,34 @@ function countSplits(cells: readonly string[]) {
   return counted
 }
 
+/**
+ * The rows (`i` of the items) of each word index ex-search builds: what it splits into words and
+ * keeps. #136: ex-search 2.2's fuzzy distance reads a text's code units (`charCodeAt`) too, so a
+ * code-unit count no longer tells splitting from matching; splitting is observed where it happens,
+ * when an engine builds its word index (`_wordIndex`, private: test only). From 2.2 a key whose
+ * texts repeat has no word index: its distinct texts are split when scored.
+ */
+function indexBuilds() {
+  type E = { _words: unknown; _data: ArrayLike<{ i: number } | undefined> }
+  const proto = ExSearch.prototype as unknown as { _wordIndex(this: E): unknown }
+  const own = proto._wordIndex
+  const builds: number[][] = []
+  vi.spyOn(proto, '_wordIndex').mockImplementation(function (this: E) {
+    const fresh = this._words === undefined
+    const index = own.call(this)
+    if (fresh && index) {
+      const rows: number[] = []
+      for (let j = 0; j < this._data.length; j++) {
+        const item = this._data[j]
+        if (item) rows.push(item.i)
+      }
+      builds.push(rows)
+    }
+    return index
+  })
+  return builds
+}
+
 afterEach(() => {
   vi.restoreAllMocks()
 })
@@ -85,12 +113,13 @@ describe('search: word splitting per keystroke (#96)', () => {
 
   it('fuzzy matching on: the words are split once per data array, not per keystroke', async () => {
     const t = table(data, { fuzzyMaxDistance: 1 })
+    const builds = indexBuilds()
     await t.setSearch('lopex')
-    const splits = countSplits([...cells, 'bob lovelace'])
+    expect(builds).toEqual([[0, 1, 2, 3]])
     for (const q of ['lopes', 'lop', 'garcia', 'lovelace x', 'lovelac']) {
       await t.setSearch(q)
       // A query with spaces matches whole values, and keeps the words for the next one.
-      expect(splits.calls, q).toBe(0)
+      expect(builds, q).toHaveLength(1)
     }
     expect(ids(t)).toEqual([1])
     // A new data array is a new data version: its words are split again, once.
@@ -98,10 +127,9 @@ describe('search: word splitting per keystroke (#96)', () => {
     next[3] = { id: 3, name: 'Bob Lovelace', city: 'Lopez Town' }
     t.setOptions({ data: next })
     expect(ids(t)).toEqual([1, 3])
-    expect(splits.calls).toBeGreaterThan(0)
-    splits.calls = 0
+    expect(builds).toHaveLength(2)
     await t.setSearch('lovlace')
-    expect(splits.calls).toBe(0)
+    expect(builds).toHaveLength(2)
     expect(ids(t)).toEqual([1, 3])
   })
 
@@ -228,19 +256,25 @@ describe('search: the kept word index over several blocks of rows (#96 a)', () =
     })
   const edges = [0, 4095, 4096, 8191, 8192, 12288, 16383, 16384, 19999]
 
-  it('every block splits its words once; later one-word keystrokes split none', async () => {
+  it('every block builds its word index once; later one-word keystrokes build none', async () => {
     const data = rowsOf(20_000, 7)
     const t = make(data, {})
-    const splits = countSplits(data.flatMap((r) => [r.name, r.city]).map((v) => v.toLowerCase()))
+    const builds = indexBuilds()
     await t.setSearch('lopex')
-    expect(splits.calls).toBeGreaterThan(0)
+    // One index per block of 4096 rows, over all its rows.
+    expect(builds.map((rows) => [rows[0], rows.length])).toEqual([
+      [0, 4096],
+      [4096, 4096],
+      [8192, 4096],
+      [12288, 4096],
+      [16384, 3616],
+    ])
     const first = ids(t)
     expect(first.length).toBeGreaterThan(0)
     expect(first.some((i) => i >= 16_384)).toBe(true)
     for (const q of ['lovelase', 'gracia', 'chang']) {
-      splits.calls = 0
       await t.setSearch(q)
-      expect(splits.calls, q).toBe(0)
+      expect(builds, q).toHaveLength(5)
       expect(ids(t).length, q).toBeGreaterThan(0)
     }
   })
@@ -358,23 +392,19 @@ describe('search: the kept word index has a byte cap per data array (R F1)', () 
         n: x % 4,
       }
     })
-  /** The rows whose cell texts are read (`charCodeAt`): split into words, or counted. */
-  function readRows(data: readonly Q[]) {
-    const row = new Map<string, number>()
-    for (const r of data) {
-      row.set(r.name.toLowerCase(), r.id)
-      row.set(r.city.toLowerCase(), r.id)
-    }
+  /**
+   * The rows split into words from now on, until `vi.restoreAllMocks()`: those of each word index
+   * an engine builds ({@link indexBuilds}). Row ids are the row indexes of `data` here.
+   */
+  function readRows(_data: readonly Q[]) {
     const seen = new Set<number>()
-    // Patched by hand: a spy would record every one of millions of calls.
-    String.prototype.charCodeAt = function (this: string, i: number) {
-      const id = row.get(String(this))
-      if (id !== undefined) seen.add(id)
-      return charCodeAt.call(this, i)
+    const builds = indexBuilds()
+    builds.push = (...rows: number[][]) => {
+      for (const r of rows.flat()) seen.add(r)
+      return 0
     }
     return seen
   }
-  const charCodeAt = String.prototype.charCodeAt
   const blocksOf = (rows: Iterable<number>) => new Set([...rows].map((r) => Math.floor(r / BLOCK)))
   /** What the cap counts for block `b` of `data` (search-index.ts `run` with `count`). */
   function blockBytes(data: readonly Q[], b: number) {
@@ -400,7 +430,7 @@ describe('search: the kept word index has a byte cap per data array (R F1)', () 
   afterEach(() => {
     WORD_INDEX.cap = CAP
     WORD_INDEX.row = ROW
-    String.prototype.charCodeAt = charCodeAt
+    vi.restoreAllMocks()
   })
 
   it('the kept blocks stay within the cap; the others are split again on every keystroke', async () => {
@@ -437,7 +467,7 @@ describe('search: the kept word index has a byte cap per data array (R F1)', () 
       await t.setSearch('lopex')
       const seen = readRows(data)
       await t.setSearch('lovelase')
-      String.prototype.charCodeAt = charCodeAt
+      vi.restoreAllMocks()
       return [...blocksOf(seen)].sort()
     }
     WORD_INDEX.cap = 100_000
@@ -462,14 +492,14 @@ describe('search: the kept word index has a byte cap per data array (R F1)', () 
     t.setColumnFilter('n', { type: 'range', value: { max: 0 } })
     const seen = readRows(data)
     await t.setSearch('lopex')
-    String.prototype.charCodeAt = charCodeAt
+    vi.restoreAllMocks()
     const built = [0, 1, 2, 3, 4].filter((b) =>
       data.slice(b * BLOCK, (b + 1) * BLOCK).some((r) => r.n !== 0 && seen.has(r.id)),
     )
     // The kept blocks (re-split none on the next keystroke), and at most the one that did not fit.
     const again = readRows(data)
     await t.setSearch('lovelase')
-    String.prototype.charCodeAt = charCodeAt
+    vi.restoreAllMocks()
     const kept = [0, 1, 2, 3, 4].filter(
       (b) => !data.slice(b * BLOCK, (b + 1) * BLOCK).some((r) => again.has(r.id)),
     )

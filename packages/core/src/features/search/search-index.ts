@@ -106,7 +106,7 @@ export function probeExSearch(emit: Emit): boolean {
           feature: 'search',
           dependency: 'ex-search',
           capability: "ExSearch (fuzzyMode: 'word')",
-          supported: '^2.1.1',
+          supported: '^2.2.0',
           fallback: 'case-insensitive exact / prefix / substring matching (no fuzzy matching)',
         },
         emit,
@@ -387,24 +387,64 @@ type Matcher = ((b: number, rows: Uint32Array, query: string) => Hit[]) & {
 export const WORD_INDEX = { cap: 2_097_152, row: 14, codes: 65_536 }
 
 /**
- * What a kept block's engine costs besides its index data (objects, typed-array headers, its
- * emptied items): measured 1.4 to 2.2 KB.
+ * What a kept block's engine costs besides its index data and dictionaries (objects, typed-array
+ * headers, its emptied items). #136, ex-search 2.2.0: an engine with a word index retains 1.5 to 2.6
+ * KB more than its index data at 1,024 to 4,096 rows and 4.0 KB at 8,192 to 16,384 rows (the
+ * former 1.5 KB was hidden by the old estimate's 27 % over-count of short cells). Over 100k rows the kept
+ * blocks of four shapes retained 5 to 22 % less than they were counted (`keptBytes`).
  */
-export const ENGINE_BYTES = 1536
+export const ENGINE_BYTES = 4096
 
 /**
- * At least the bytes ex-search 2.1.1's word index keeps for a cell `v` (`buildWordIndex`), from its
- * whitespace (`\s`, ex-search's set) and length: a varint header, the trailing whitespace length,
- * the first word's start, and per later word its distance from the previous start plus the gap when
- * it is longer than one character, each one byte up to 63 characters. So the whitespace count + 3,
- * plus one per 64 characters for longer distances and headers. None without whitespace (one word).
- * It over-counts by about one byte per cell (two- or three-word cells: 4 instead of 3; 30 words:
- * 34 instead of 31), so what is kept stays under the allowance (R F1, R2 N1). The groups (16 bytes
- * per 64 cells with any) and the engine are counted by the caller.
+ * At least the bytes ex-search's word index (2.1.1, unchanged in 2.2.0) keeps for a cell `v`
+ * (`buildWordIndex`), from its whitespace (`\s`, ex-search's set) and length: a varint header, the
+ * first word's start, per later word its distance from the previous start plus the gap when it is
+ * longer than one character, and the trailing whitespace length, each one byte up to 63
+ * characters. The header and the first start take 2 bytes; a gap or a leading or trailing run of
+ * `g` whitespace characters at most `g` (its distance byte and a varint of `g`). So the whitespace
+ * count + 2, plus one per 64 characters for longer distances and headers. None without whitespace
+ * (one word). Exact for two- or three-word cells with single spaces (#136: the former + 3 counted
+ * them 27 % over); never below the layout (word-index.gc.test.ts, and 200,000 adversarial cells),
+ * so what is kept stays under the allowance (R F1, R2 N1). The groups (16 bytes per 64 cells with
+ * any) and the engine are counted by the caller.
  */
 export const wordIndexBytes = (v: string): number => {
   const ws = v.length - v.replace(/\s/g, '').length
-  return ws && ws + 3 + (v.length >> 6)
+  return ws && ws + 2 + (v.length >> 6)
+}
+
+/** One of ex-search 2.2's dictionaries (its private `_dicts`): one id per row, the distinct texts. */
+type Dict = { readonly ids: ArrayBufferView; readonly texts: readonly (string | null)[] }
+
+/**
+ * What a word engine keeps once its first search ran (#136), in bytes. `counted`: the engine and
+ * the groups of its word index, then per key the bytes of its words. From ex-search 2.2 a key
+ * whose texts repeat keeps a dictionary instead of words: its ids (one per row) and per distinct
+ * text the text (2 bytes per character at most) and 48 bytes (array slot, state byte, score,
+ * string header). The dictionaries are read from the engine (private, never written; its shape is
+ * pinned by dicts-shape.test.ts), `null` there for a key without one. R F2: a field that is
+ * missing, reshaped or throws counts `Infinity`, never less than is kept: the block is not kept
+ * and is matched per call (same results, slower). Checked against retained memory in
+ * word-index.gc.test.ts.
+ */
+export const keptBytes = (engine: ExSearch<Item>, counted: readonly number[]): number => {
+  try {
+    const dicts = (engine as unknown as { _dicts?: readonly (Dict | null)[] | null })._dicts
+    return counted.reduce((sum, c, k) => {
+      // `null`: no dictionary (`counted[0]` is the engine's own); not an array: throws or reshaped.
+      const d = k && dicts !== null ? (dicts as readonly (Dict | null)[])[k - 1] : null
+      return (
+        sum +
+        (d === null
+          ? c
+          : d && ArrayBuffer.isView(d.ids) && Array.isArray(d.texts)
+            ? d.ids.byteLength + 48 * d.texts.length + 2 * d.texts.join('').length
+            : Number.POSITIVE_INFINITY)
+      )
+    }, 0)
+  } catch {
+    return Number.POSITIVE_INFINITY
+  }
 }
 
 function exSearchMatcher(
@@ -441,21 +481,22 @@ function exSearchMatcher(
   /**
    * An engine and the data it reads: an array-like `{ length }` holding the `{ i, c0, … }` items of
    * one call's rows, row `r` at `r - start`, while the call runs, and none after it (§9.3 memory:
-   * emptied, it keeps no element store). ex-search 2.x reads a row once per key and again for each
-   * result: a plain object is read about twice as fast as a Proxy building each item on read (and
-   * an array would keep 8 bytes per row); items from offset 0 up keep fast elements.
+   * emptied, it keeps no element store). ex-search 2.1 read a row once per key and again for each
+   * result (2.2: once): a plain object was read about twice as fast as a Proxy building each item
+   * on read (and an array would keep 8 bytes per row); items from offset 0 up keep fast elements.
    */
   type Engine = { items: Item[]; engine: ExSearch<Item> }
   const engine = (length: number, fuzzyMode: 'value' | 'word'): Engine => {
     const items = { length } as unknown as Item[]
     return { items, engine: new ExSearch<Item>({ ...base, fuzzyMode }).setData(items) }
   }
-  /** What the word index of the block being read keeps, in bytes (`run` with `count`). */
-  let counted = 0
+  /** What the block being read keeps, in bytes (`run` with `count`): see {@link keptBytes}. */
+  let counted: number[] = []
   /**
-   * Rows `rows` matched by `e`, row `r` at `r - start` of its data; `read`: the rows it reads. With
-   * `count`, adds what ex-search's word index keeps for them to `counted`: each cell's bytes and 16
-   * per 64 cells (by position in the engine's data) with any.
+   * Rows `rows` matched by `e`, row `r` at `r - start` of its data (`start` -1: `read[j]` at `j`,
+   * `rows` being `read`); `read`: the rows it reads. With
+   * `count`, adds what ex-search's word index keeps for them to `counted`: each cell's bytes (to its
+   * key) and 16 per 64 cells (by position in the engine's data) with any (to the engine's).
    */
   const run = (
     { items, engine }: Engine,
@@ -466,7 +507,8 @@ function exSearchMatcher(
     count?: boolean,
   ) => {
     let group = -1
-    for (const r of read) {
+    for (let j = 0; j < read.length; j++) {
+      const r = read[j] as number
       const o = { i: r } as Record<string, string | number>
       for (let k = 0; k < keys.length; k++) {
         const v = at(k, r)
@@ -474,15 +516,16 @@ function exSearchMatcher(
         const c = count && wordIndexBytes(v)
         if (c) {
           const z = ((r - start) * keys.length + k) >>> 6
-          counted += c + (z === group ? 0 : 16)
+          counted[k + 1] = (counted[k + 1] as number) + c
+          if (z !== group) counted[0] = (counted[0] as number) + 16
           group = z
         }
       }
-      items[r - start] = o as Item
+      items[start < 0 ? j : r - start] = o as Item
     }
     try {
       // Results are copies of the items (`Omit<Item, …>` drops `i` from the type, not the value).
-      const hits = engine.search(q, { within: rows.map((r) => r - start) })
+      const hits = engine.search(q, start < 0 ? {} : { within: rows.map((r) => r - start) })
       if (finite) return hits as unknown as Hit[]
       // 1.2.1's score: the best raw × weight (a NaN product, 0 × Infinity, never wins) / 100; a row
       // is kept unless below `threshold` (a NaN threshold keeps every row).
@@ -495,18 +538,19 @@ function exSearchMatcher(
         return score < config.threshold ? [] : [{ i: (h as unknown as Item).i, score }]
       })
     } finally {
-      // `delete`: an `undefined` element would keep the element store.
-      for (const r of read) delete items[r - start]
+      // `delete`: an `undefined` element would keep the element store. A dense engine is dropped.
+      if (start >= 0) for (const r of read) delete items[r - start]
     }
   }
-  /** Whole values: one engine over every row (made on first use), each call from its first row. */
-  let whole: Engine | undefined
   // #96 (a): ex-search splits the values into words once per `setData`, on the first word-mode
   // search, and keeps the word offsets (its word index, about 1 byte per word of a multi-word cell:
   // `wordIndexBytes`). Only word matching has blocks: one word engine per block of rows, made on
   // first use; a block's words are split in one slice (§9.1) the first time a one-word query
   // matches there, and later keystrokes over this data version split nothing. Never `updateConfig`
-  // on it: that drops the index.
+  // on it: that drops the index. #136: from ex-search 2.2 an engine whose data has 1,024 rows or
+  // more keeps, for a key whose texts repeat (one distinct text per 16 rows at most), a dictionary
+  // instead of that key's words (one id per row, each distinct text scored once per query): found
+  // on its first search, which reads every row of the block here, and counted by `keptBytes`.
   // R F1: what is kept grows with the text, not the row count, so a block is kept only while the
   // total stays within what `WORD_INDEX` leaves the indexes of this data version. One that would go over it is
   // `null`: each call matches its rows with an engine of its own, its index built over those rows
@@ -525,21 +569,22 @@ function exSearchMatcher(
     blocks[b] === null ||
     (!blocks[b] && (rowsKept < 0 || kept + (rowsKept ? (kept / rowsKept) * length(b) : 0) > cap()))
   const match: Matcher = (b, rows, q) => {
-    if (!words(q)) {
-      whole = whole ?? engine(n, 'value')
-      return run(whole, rows, rows, Math.min(...rows), q)
-    }
     const start = b * size
+    // Whole values: an engine per call over its rows alone, row `rows[j]` at `j` (`start` -1) (#136:
+    // ex-search 2.2 finds its dictionaries by the length of its data, so an engine over every row,
+    // or over a block, would build them, one id per row and key, from the few rows filled in).
+    if (!words(q)) return run(engine(rows.length, 'value'), rows, rows, -1, q)
     const known = blocks[b]
     if (known) return run(known, rows, rows, start, q)
     const k = engine(length(b), 'word')
     if (over(b)) return run(k, rows, rows, start, q)
     // A new word engine builds its word index in this call: it reads every row of the block.
-    counted = ENGINE_BYTES
+    counted = [ENGINE_BYTES, ...keys.map(() => 0)]
     const read = Uint32Array.from({ length: length(b) }, (_, j) => start + j)
     const hits = run(k, rows, read, start, q, true)
-    const fits = kept + counted <= cap()
-    if (fits) kept += counted
+    const bytes = keptBytes(k.engine, counted)
+    const fits = kept + bytes <= cap()
+    if (fits) kept += bytes
     rowsKept = fits ? rowsKept + length(b) : -1
     blocks[b] = fits ? k : null
     return hits

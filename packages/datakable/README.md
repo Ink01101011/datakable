@@ -1,47 +1,58 @@
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Ink01101011/datakable/main/docs/assets/hero-sort-memory-light.png">
+  <img alt="DataKable 2.3.0 against 2.2.0: a sort by name over 100,000 rows keeps 0.94 MB instead of 1.87 MB, and the first sort takes as long as before (248 against 251 ms)." src="https://raw.githubusercontent.com/Ink01101011/datakable/main/docs/assets/hero-sort-memory-dark.png" width="100%">
+</picture>
+
 # datakable
+
+**Type-safe generic data table: zero-config by default, headless when you need it, with React on `datakable/react`.**
+
+`useDataTable({ data })` sorts, filters, searches and paginates, with columns derived from the
+data. Column keys are dot-paths of your row type, so a typo is a compile error, and every problem
+is a `DK_*` diagnostic that says where, what the table did instead, and how to fix it.
 
 [![npm version](https://img.shields.io/npm/v/datakable?color=cb3837&logo=npm)](https://www.npmjs.com/package/datakable)
 [![npm downloads](https://img.shields.io/npm/dm/datakable?color=cb3837)](https://www.npmjs.com/package/datakable)
 [![types: TypeScript](https://img.shields.io/npm/types/datakable?logo=typescript&logoColor=white)](https://www.npmjs.com/package/datakable)
 [![license: MIT](https://img.shields.io/npm/l/datakable)](https://github.com/Ink01101011/datakable/blob/main/LICENSE)
 
-Type-safe generic data table: zero-config by default, headless when you need it, with React on
-`datakable/react`.
+[Quick start](#quick-start) · [Docs](https://github.com/Ink01101011/datakable/blob/main/docs/README.md) · [Examples](https://github.com/Ink01101011/datakable/blob/main/docs/examples/README.md) ·
+[What's new in 2.3](https://github.com/Ink01101011/datakable/blob/main/docs/whats-new-in-2.3.md) · [Contributing](https://github.com/Ink01101011/datakable/blob/main/README.md#contributing)
 
-This is the batteries-included entry. `datakable` is framework-free: it re-exports
-[`@datakable/core`](https://github.com/Ink01101011/datakable/tree/main/packages/core), and its `createTable` installs the default preset —
-`columnFilters()`, `validity()`, `search()`, `sorting()`, `pagination()` — when you pass no
-`features`. `datakable/react` adds [`@datakable/react`](https://github.com/Ink01101011/datakable/tree/main/packages/react): `useDataTable` and
-`<DataTable />` with the same preset.
+This is the batteries-included entry: `createTable` with the default preset, no React; React on
+`datakable/react`. The full notes behind each section below are in the
+[`datakable` reference](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md).
 
-> Version 2.0 moved `useDataTable`, `<DataTable />` and their types from `datakable` to
-> `datakable/react`: replace `from 'datakable'` with `from 'datakable/react'` in a React app
-> ([migrating from 1.x](https://github.com/Ink01101011/datakable/blob/main/docs/how-to-use/entry-points.md#migrating-from-1x)).
+## See it work
 
-> The public API is stable and follows semantic versioning from here. Guides,
-> examples and troubleshooting: the [documentation](https://github.com/Ink01101011/datakable/blob/main/docs/README.md).
+[`see-it-work.mjs`](https://github.com/Ink01101011/datakable/blob/main/docs/examples/see-it-work.mjs) builds a `datakable` table of four
+users, two of them with `id: 3`, filters it to Bangkok and sorts it by age, then asks
+`explainRow(2)` where Anan went. Its output on Node 22 (development build), copied from a run:
 
-## Install
+```text
+✖ [DataKable table#1] DK_DUPLICATE_ROW_KEY: rowKey "id" is not unique: rows #2, #3 share id = 3
+    where   row #3 (key 3)
+    impact  1 row renders with fallback keys (3#1) — updates may hit the wrong row
+    fix     1. rowKey: 'name' (unique in all 4 rows)
+            2. rowKey: 'age' (unique in all 4 rows)
+    docs    https://github.com/Ink01101011/datakable/blob/main/docs/errors.md#dk_duplicate_row_key
+    context trigger=api:setColumnFilter run=1 phase=ssr
+[ 'Niran', 'Mali', 'Ploy' ]
+row 2 · data index 1 · run 2
+  – schema        no schema
+  ✗ columnFilters city equals string(7) → string(10) fails   ← removed here
+  · validity      not reached
+  · search        not reached
+  · sorting       not reached
+  · pagination    not reached
+  fix             setColumnFilter('city', undefined) or resetColumnFilters()
+```
+
+## Quick start
 
 ```bash
 npm install datakable react
 ```
-
-Without React, `npm install datakable`: `react` (`>=18`) is an optional peer, needed only by
-`datakable/react`. `datakable`, `datakable/core` and `datakable/messages` import no React. The
-package is ESM + CJS with types, one file per module: a bundle that uses only `createTable`
-contains no React. Only the modules of `<DataTable />` and `useDataTable` are marked
-`"use client"`, so `createTable` also works on the server. With the Next.js app router, a server
-component can render `<DataTable />` with plain data props; call `useDataTable`, or pass functions
-(cells, features, a fetcher), from a client component (a `'use client'` file). In Node.js (SSR,
-tests) it needs Node `>=18.18`. The types need TypeScript `>=5.4`.
-
-**Bundler requirement:** DataKable reads `process.env.NODE_ENV` to strip development-only checks
-and message text. Vite, webpack, Next.js, Rollup (`@rollup/plugin-replace`) and esbuild
-(`--define:process.env.NODE_ENV='"production"'`) replace it; without that replacement, unbundled
-browser code throws `ReferenceError: process is not defined`, as React and Redux do.
-
-## React
 
 ```tsx
 import { useDataTable } from 'datakable/react'
@@ -93,15 +104,48 @@ export function Users({ users }: { users: User[] }) {
 }
 ```
 
-`useDataTable` returns the table (its methods plus every installed feature's API) with `state` and
-`rowModel` for the current render. Everything is typed against the row type: `toggleSort('nmae')`
-or `setColumnFilter('name', { type: 'range', … })` do not compile. Passing `features` replaces the
-preset entirely, and only the installed features' state and methods exist on the type. `features`
-is read once, so hoist the array out of the component with `as const`: a plain array type loses
-which features it holds, and the table's type loses their methods (TS2339).
+`useDataTable` is typed against the row type: `toggleSort('nmae')` does not compile. How options
+are synced and why `columns` must be stable:
+[`@datakable/react`](https://github.com/Ink01101011/datakable/tree/main/packages/react) and the
+[reference](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md#react).
 
-How options are synced, which ones are read once, and why `columns` must be stable:
-[`@datakable/react`](https://github.com/Ink01101011/datakable/tree/main/packages/react).
+<details>
+<summary>Without React, requirements, bundler</summary>
+
+`npm install datakable` alone: `react` (`>=18`) is an optional peer, needed only by
+`datakable/react`. Node `>=18.18` in Node.js, TypeScript `>=5.4` for the types. DataKable reads
+`process.env.NODE_ENV`, which Vite, webpack, Next.js, Rollup and esbuild replace; unbundled browser
+code without it throws `ReferenceError: process is not defined`. Details and the Next.js app
+router: [Install](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md#install).
+
+</details>
+
+<details>
+<summary>Upgrading from 1.x</summary>
+
+Version 2.0 moved `useDataTable`, `<DataTable />` and their types from `datakable` to
+`datakable/react`: replace `from 'datakable'` with `from 'datakable/react'` in a React app
+([migrating from 1.x](https://github.com/Ink01101011/datakable/blob/main/docs/how-to-use/entry-points.md#migrating-from-1x)).
+
+</details>
+
+## Without / With
+
+| Without DataKable | With DataKable |
+| --- | --- |
+| A mistyped column key shows an empty column at runtime | `toggleSort('nmae')` does not compile |
+| The table shows fewer rows and nothing says why | `explainRow(key)` names the step that removed a row |
+| Duplicate keys and bad data fail quietly | A `DK_*` diagnostic with where, impact and a fix |
+
+## What you get
+
+- Sorting, filters, search and pagination from `useDataTable({ data })` or `createTable({ data })`.
+- Column keys and filters typed against your row type.
+- A `DK_*` diagnostic for every problem, and `explain()` / `explainRow(key)`.
+- An unstyled `<DataTable />` with Loading, Empty and Error states, and an optional stylesheet.
+- Server mode and SSR, with the same table.
+
+## Reference
 
 ### Controlled state
 
@@ -132,69 +176,15 @@ export function Users({ users }: { users: User[] }) {
 }
 ```
 
-## Without React
+### Without React
 
-`createTable` is the same table without React: subscribe to it, or read `getState()` /
-`getRowModel()` whenever you need them.
+`createTable` is the same table without React (example:
+[`@datakable/core` zero-config](https://github.com/Ink01101011/datakable/tree/main/packages/core#zero-config)).
+`datakable/core` re-exports `@datakable/core`, which installs no features unless you pass them.
+Loading, empty and error states:
+[status model](https://github.com/Ink01101011/datakable/tree/main/packages/core#status-model).
 
-```ts
-import { createTable } from 'datakable'
-
-type User = { id: number; name: string; age: number; city: string }
-
-const users: User[] = [
-  { id: 1, name: 'Mali', age: 31, city: 'Bangkok' },
-  { id: 2, name: 'Anan', age: 25, city: 'Chiang Mai' },
-  { id: 3, name: 'Ploy', age: 40, city: 'Bangkok' },
-]
-
-// No React needed: the same table, headless. `User` is inferred from `data`.
-const table = createTable({ data: users, rowKey: 'id' })
-
-table.toggleSort('age') // asc → desc → none; Shift+click style: toggleSort('age', { multi: true })
-table.setColumnFilter('city', { type: 'equals', value: 'Bangkok' })
-await table.setSearch('mal') // resolves { status: 'applied' | 'superseded' | 'error' }, never rejects
-table.setPageSize(20)
-
-const { rows, filteredCount, totalCount, status } = table.getRowModel()
-console.log(
-  rows.map((r) => r.original.name),
-  filteredCount,
-  totalCount,
-  status,
-)
-
-const unsubscribe = table.subscribe((state) => console.log(state.sorting.by))
-unsubscribe()
-table.destroy()
-```
-
-`datakable/core` re-exports `@datakable/core` unchanged; its `createTable` installs **no** features
-unless you pass them (see [Features](https://github.com/Ink01101011/datakable/tree/main/packages/core#features)).
-
-## Loading, empty and error states
-
-`getRowModel()` (`table.rowModel` in React) carries `status` and `isInitialLoad`:
-
-| `status` | Meaning |
-| --- | --- |
-| `'idle'` | the row model is current |
-| `'validating'` | an async schema is running |
-| `'pending'` | a search debounce is waiting, time-sliced work (search index, string sort over large data) is running, or async work waits for the client after SSR |
-| `'searching'` | an async `searchFn` is in flight |
-| `'fetching'` | a `fetcher` request is in flight |
-| `'error'` | something affected the row model; the last good rows are still shown |
-
-`isInitialLoad` is `true` until the table has had rows to show once (an empty result counts), and
-never goes back. `fetching` + `isInitialLoad` is a full loading state; `fetching` + `!isInitialLoad`
-is a refresh over stale rows. A change of either always notifies subscribers — status is never
-silent. Details: [status model](https://github.com/Ink01101011/datakable/tree/main/packages/core#status-model).
-
-## Diagnostics in production
-
-Diagnostics (`DK_*` codes with `where`, `impact` and `fix`) print to the console in development.
-Production builds keep `code`, `where`, `context` and a docs URL, and strip the text. To keep the
-full text in production, import it once in your app entry:
+### Diagnostics in production
 
 ```ts
 // In production builds, diagnostics keep code, where, context and a docs URL, but not the text.
@@ -205,7 +195,7 @@ import 'datakable/messages'
 Redaction, `onDiagnostic` (e.g. Sentry), `strict` and `explain()`:
 [`@datakable/core` diagnostics](https://github.com/Ink01101011/datakable/tree/main/packages/core#diagnostics).
 
-## DataTable
+### DataTable
 
 ```tsx
 import { DataTable, type DataTableComponents, useDataTable } from 'datakable/react'
@@ -236,24 +226,10 @@ export function Oldest({ users }: { users: User[] }) {
 }
 ```
 
-`<DataTable />` takes `useDataTable`'s options (or `table`), plus `components` and `caption`. It
-renders what the installed features provide: without `search()` there is no search input, without
-`pagination()` no pager. Loading shows while the first rows are on their way (`isInitialLoad` with
-`fetching` / `searching` / `validating`, or `pending` for async work deferred by SSR), Error when
-the first load failed (with a retry), Empty once loaded with zero rows, and a refresh indicator
-over stale rows otherwise. Rows flagged by a schema (`invalidRows: 'flag'`) get
-`data-invalid` / `aria-invalid`. A `cell` / `format` that throws renders `⚠` in that cell
-(`DK_CALLBACK_FAILED`), and so does a component returned by `cell` that throws while rendering
-(`DK_RENDER_FAILED`, per-cell error boundary; the other cells keep rendering). A component that
-throws elsewhere in the body shows the Error state with a retry instead of unmounting the page.
+What `<DataTable />` renders, its states and `datakable/styles.css`:
+[DataTable](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md#datatable).
 
-For a default look, import `datakable/styles.css` once (e.g. `import 'datakable/styles.css'` in
-your app entry). It styles only those hooks, every rule has zero specificity (`:where()`), so
-your own CSS always wins, and it themes through `--dk-*` custom properties (`--dk-accent`,
-`--dk-border`, `--dk-danger`, …) with a dark set under `prefers-color-scheme: dark`. Without that
-import, DataKable adds no CSS at all.
-
-## SSR
+### SSR
 
 ```tsx
 import {
@@ -303,15 +279,8 @@ export function Users({ firstPage, rowCount }: { firstPage: User[]; rowCount: nu
 }
 ```
 
-- Rendering starts no async work: the fetcher's first request and a `searchFn` for an initial
-  query run after hydration, unless `initialData` already holds their result.
-- `initialState` (e.g. `?q=ada&sort=-age` parsed from the URL) applies on the server: client-mode
-  features filter, search and sort the HTML.
-- The hydrated client renders the same snapshot as the server; a table that changed before the
-  hydration commit reports `DK_HYDRATION_MISMATCH`, naming the slices. Time-sliced work never runs
-  on the server or for the first row model, so it cannot cause a mismatch.
-
-Without React, `createDeferred` / `startTable` give your own bindings the same behaviour:
+Without React, `createDeferred` / `startTable` give your own bindings the same behaviour
+([what rendering on the server does](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md#ssr)):
 
 ```ts
 import {
@@ -345,7 +314,7 @@ console.log(table.getRowModel().status) // 'pending'
 startTable(table)
 ```
 
-## Entry points
+### Entry points
 
 | Import | What |
 | --- | --- |
@@ -354,6 +323,40 @@ startTable(table)
 | `datakable/core` | `@datakable/core` as is (no preset by default) |
 | `datakable/messages` | side-effect import: full diagnostic text in production (no React) |
 | `datakable/styles.css` | optional stylesheet for `<DataTable />` (~1 kB gzip) |
+
+## Nothing leaves your machine
+
+DataKable makes no network request of its own and sends no telemetry: the only requests are the
+ones your `fetcher` or `searchFn` makes
+([how this was checked](https://github.com/Ink01101011/datakable/blob/main/README.md#nothing-leaves-your-machine)).
+
+## What this is, and is not
+
+A typed table state and row pipeline with React bindings and an unstyled `<DataTable />`; not a
+styled component kit, and not a data-fetching library (server mode calls your `fetcher`).
+
+## Under the hood
+
+> The public API is stable and follows semantic versioning. New in 2.3: faster search keystrokes
+> and less memory for string sorts and `contains` filters, with no API change
+> ([what's new in 2.3](https://github.com/Ink01101011/datakable/blob/main/docs/whats-new-in-2.3.md)).
+
+[What you can rely on](https://github.com/Ink01101011/datakable/blob/main/docs/README.md#what-you-can-rely-on)
+(budgets, exact results, compiled docs) and
+[Performance](https://github.com/Ink01101011/datakable/blob/main/docs/how-to-use/performance.md).
+
+## Docs
+
+| | |
+| --- | --- |
+| [Documentation](https://github.com/Ink01101011/datakable/blob/main/docs/README.md) | guides, examples and troubleshooting |
+| [`datakable` reference](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md) | the full notes of this README |
+| [`@datakable/core`](https://github.com/Ink01101011/datakable/tree/main/packages/core) | the headless table: features, columns, schema, server mode, diagnostics |
+| [`@datakable/react`](https://github.com/Ink01101011/datakable/tree/main/packages/react) | the React bindings |
+
+## Contributing
+
+See [Contributing](https://github.com/Ink01101011/datakable/blob/main/README.md#contributing).
 
 ## License
 

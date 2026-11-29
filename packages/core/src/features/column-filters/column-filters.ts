@@ -8,6 +8,7 @@ import type { RowModelContext } from '../../feature/types'
 import { CellFailures } from '../../intercept/cell-batch'
 import { errorName } from '../../intercept/classify'
 import { boundaryDiagnostics } from '../../intercept/codes'
+import { IDLE, type Idler, PROBE, RELEASE, type Releasable } from '../../pipeline/release'
 import type { ColumnValues } from '../../pipeline/types'
 import { type DataMode, modeOption } from '../../source/mode'
 import { columnFiltersDiagnostics } from './codes'
@@ -105,6 +106,18 @@ function apply(
     return k
   }
   const test = c.test
+  /** One cell: whether it matches; a wrong type is recorded. */
+  const cell = (v: unknown, r: number): boolean => {
+    if (absent(v)) return false
+    const o = testCell(test, v, r)
+    if (o === BAD) {
+      if (failures.count === 0) first.type = typeName(v)
+      failures.add(r, undefined)
+    }
+    return o === MATCH
+  }
+  // `contains` reads its folded cells in a loop of its own; the cells it cannot take come here.
+  if (c.run) return c.run(rows, n, out, cell)
   for (let i = 0; i < n; i++) {
     const r = rows[i] as number
     const v = values[r]
@@ -158,6 +171,8 @@ function filterRows(
   indices: Uint32Array,
   state: Readonly<Record<string, unknown>> | undefined,
   ctx: RowModelContext,
+  /** Gets what the filters of the run keep (`Compiled.keep`: the folded cells of `contains`). */
+  used: unknown[],
 ): Uint32Array {
   if (!state || typeof state !== 'object') return indices
   let out: Uint32Array | undefined
@@ -178,6 +193,8 @@ function filterRows(
       continue
     }
     const c = compile(filter, values)
+    const keep = (c as Extract<Compiled, { kind: 'test' }>).keep
+    used.push(keep)
     if (c.kind === 'off') continue
     const index = columnIndex(ctx.columns, id)
     if (c.kind === 'bad') {
@@ -209,6 +226,10 @@ function filterRows(
         })
         n = k
       } else n = apply(c, values, ctx.data, src, n, out)
+      // `contains`, a string per row (also since this run, which gave its ids up): its ids
+      // are made between runs.
+      const later = (c as Extract<Compiled, { kind: 'test' }>).later?.()
+      if (later) (ctx as Idler)[IDLE]?.(keep as object, later)
       if (failures.count > 0) report(ctx, c, id, String((filter as RawFilter).type), index)
     } finally {
       failures.reset()
@@ -239,7 +260,12 @@ const fixSlice = (s: unknown): SliceFix<ColumnFiltersState<unknown>> | undefined
 export const columnFilters = (opts: ColumnFiltersOptions = {}) => {
   // Dev only (§9.3): production reads a malformed slice as no filters and stays cheap.
   const guard = DEV ? sliceGuard('columnFilters', fixSlice) : undefined
-  return defineFeature<'columnFilters', ColumnFiltersTypes>({
+  /**
+   * What the filters of the last run keep: a `contains` filter's folded cells (match.ts), held
+   * here until a run without that filter (R2 N5, R3 M4).
+   */
+  let held: unknown[] = []
+  const feature = defineFeature<'columnFilters', ColumnFiltersTypes>({
     name: 'columnFilters',
     stage: 'filter',
     mode: opts.mode ?? 'client',
@@ -272,6 +298,23 @@ export const columnFilters = (opts: ColumnFiltersOptions = {}) => {
         },
       }
     },
-    rowModel: filterRows,
+    rowModel: (indices, state, ctx) => {
+      const used: unknown[] = []
+      const out = filterRows(indices, state, ctx, used)
+      // Cells that no filter uses any more (cleared, replaced, new data): their ids are no
+      // longer made, from now (not from the work's next slice: until then it would keep them).
+      // (A filter that keeps nothing holds `undefined`: no work is keyed by it.)
+      for (const keep of held) {
+        if (!used.includes(keep)) (ctx as Idler)[IDLE]?.(keep as object)
+      }
+      held = used
+      return out
+    },
   })
+  // #98: a destroyed table lets go of them (the instance may stay referenced).
+  ;(feature as Releasable)[RELEASE] = () => {
+    held = []
+  }
+  if (DEV) (feature as Releasable)[PROBE] = () => ({ held })
+  return feature
 }

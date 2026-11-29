@@ -28,7 +28,8 @@
     "check:framework-free": "node scripts/check-framework-free.mjs",
     "size": "node scripts/size.mjs",
     "check:size": "node scripts/size.mjs --check",
-    "check:budgets": "pnpm check:size && vitest run --config vitest.budgets.config.ts"
+    "check:budgets": "pnpm check:size && vitest run --config vitest.budgets.config.ts",
+    "ci:local": "node scripts/ci-local.mjs"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",

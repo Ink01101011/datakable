@@ -76,7 +76,7 @@ table.clearSearch() // empties input and query: every row again
   matched again. A one-row edit, an append, a prepend or the same rows in a new array
   (`data={rows.slice()}`) match at most the changed rows (19 ms instead of 57 ms for a one-row
   edit at 100k rows in our benchmark); reordering the rows re-matches the rows that moved. The
-  scores of the last search are kept for this: 16 bytes per row (1.6 MB at 100k rows). A new query
+  scores of the last search are kept for this: 10 bytes per row (about 1 MB at 100k rows). A new query
   matches every row, except a narrowing one (next item). A `searchFn` runs again on new data. Changing a row object in place without passing a new
   array is not supported ([`DK_DATA_MUTATED`](../how-to-fix/errors.md#dk_data_mutated)); with search on, the kept scores and the kept
   words of each cell (next items) can then show stale hits until a new array arrives.
@@ -93,21 +93,31 @@ table.clearSearch() // empties input and query: every row again
   words of every cell it matches (in time slices, a block of rows at a time) and keeps them:
   ex-search's word index, the word offsets of each cell of two words or more, about 1 byte per
   word of such a cell (a cell of one word costs nothing). Later keystrokes split no cell again: a
-  one-word keystroke over 100k rows of `name N` values takes about 56 ms instead of about 82 ms in
-  2.1 in our benchmark. The first one-word query, which also finds and counts the words, takes about
-  3–7 % longer than in 2.1. At 100k rows × 3 searched columns of short values the words take about
-  0.4 MB. A new data array finds them again, on its first one-word query.
+  one-word keystroke over 100k rows of `name N` values plus two numbers takes about 62 ms instead
+  of about 110 ms in 2.1.1 in our benchmark (Node 22). The first one-word query, which also finds
+  and counts the words, takes 10 % less than in 2.1.1 there (137 ms against 152 ms) and 11–23 %
+  less on 4 columns of two- or three-word text. A new data array finds them again, on its first one-word
+  query.
+- **Repeated values are scored once.** Rows are matched in blocks; in a block of 1,024 rows or
+  more (up to 8 searched columns of short text: more columns or long text make blocks shorter), a
+  searched column whose values repeat (at most one distinct value per 16 rows: a status, a city, a
+  category) is scored once per distinct value and keystroke instead of once per row (the
+  dictionaries of ex-search 2.2.0, which DataKable uses from 2.3.0). Such a column keeps one byte per row (two above 256 distinct values) and its
+  distinct values instead of its words. A row changed in place is still compared with its current
+  value in that column. The first query finds these columns, reading each row once more.
 - **The kept words share a memory allowance.** The search state of a data array stays within 2
   MiB: 10 bytes per data row for the scores kept between keystrokes, up to 4 bytes per hit, and
-  the kept words in what is left (about 0.66 MiB at 100k rows, 1.3 MiB at 50k, none from about
-  150k rows). The rows whose words do not fit have them found again on every one-word keystroke,
-  as in 2.1, with the same results. This keeps the §9.3 scenarios within 5 MB at 100k rows: for
-  example filter + sort + a one-word query over 4 columns of two- or three-word text takes 4.35
-  MB, over one 30-word column 4.54 MB. The gain per keystroke therefore depends on the text: at
-  100k rows, about 31 % for one column of short values, 12–17 % for 4 columns of two- or
-  three-word text, 15 % for 30-word cells and 4 % for 100-word cells, against 2.1. For long text at
-  large row counts, [`fuzzyMaxRows`](#large-data) turns typo matching off: no words are found or
-  kept at all.
+  the kept words and repeated-value ids in what is left (about 0.66 MiB at 100k rows, 1.3 MiB at
+  50k, none from about 150k rows). The rows whose words do not fit have them found again on every
+  one-word keystroke, as in 2.1.1, with the same results. This keeps the §9.3 scenarios within 5 MB
+  at 100k rows: for example filter + sort + one-word queries over 4 columns of two- or three-word
+  text take 3.75 MB, over one 30-word column 3.74 MB. A query with spaces keeps nothing beyond the
+  scores. The gain per steady one-word keystroke depends on the text; at 100k rows against 2.1.1 in
+  our benchmark: about 44 % for one column of short values, 47 % for 4 columns of two- or
+  three-word text from a 400-word vocabulary and 36 % for 4 such columns from 9 words (values that
+  repeat), 53 % for distinct 30-word cells and 54 % for distinct 100-word cells. A query with
+  spaces over 4 such columns is about 40 % faster. For long text at large row counts,
+  [`fuzzyMaxRows`](#large-data) turns typo matching off: no words are found or kept at all.
 
 ## State
 
@@ -355,9 +365,10 @@ await table.setSearch('somchia') // a typo: found up to 50,000 rows, not above
   array, on its first search, when the limit switches typo matching off.
 - **Choosing a value.** At 100k rows (one searched column of `name N` values plus two numbers;
   Node on an Apple M-series laptop, no CPU throttle, production build, median of 5 processes),
-  one-word keystrokes took about 54 ms with typo matching and 21 ms with `fuzzyMaxRows: 50_000`.
-  The table's memory for filter + sort + a one-word query at 100k rows is 3.80 MB with typo
-  matching and 2.63 MB above the limit (no word index). Pick the row count above which a keystroke feels slow on the devices your users have (a
+  one-word keystrokes took about 30 ms with typo matching and 19 ms with `fuzzyMaxRows: 50_000`.
+  The table's memory for filter + sort + a one-word query at 100k rows is 3.82 MB with typo
+  matching and 2.61 MB above the limit (no word index; the memory budget's readings, see
+  [Performance](performance.md#budgets)). Pick the row count above which a keystroke feels slow on the devices your users have (a
   phone is several times slower than this laptop), and keep typo matching where your users rely
   on it (names, addresses). Omitted, typo matching stays on at every size, as before.
 
