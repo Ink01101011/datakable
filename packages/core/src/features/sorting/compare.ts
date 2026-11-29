@@ -60,6 +60,12 @@ export function compareValues(a: unknown, b: unknown, collator: Intl.Collator): 
   return ra === RANK.missing ? 0 : sameRank(ra, a, b, collator)
 }
 
+/**
+ * Collation ranks of a string column (#135, sorting/ranks.ts): `1..d` at the narrowest unsigned
+ * width for the distinct count `d`, `0` for a missing value (from 1: a desc key is never `-0`).
+ */
+export type RankArray = Uint8Array | Uint16Array | Uint32Array
+
 /** A comparator over row indices. */
 export type IndexComparator = (a: number, b: number) => number
 
@@ -78,14 +84,24 @@ function ranksOf(values: readonly unknown[]): Uint8Array {
 /**
  * The default comparator of one sort entry over row indices. Missing values are last whatever
  * `desc` says; everything else is negated for `desc`. A `Float64Array` (all-number column) takes
- * the numeric fast path.
+ * the numeric fast path; `ranked`: collation ranks read as one (sorting.ts), 0 missing.
  */
 export function defaultIndexComparator(
   values: ColumnValues,
   desc: boolean,
   collator: Intl.Collator,
+  ranked = false,
 ): IndexComparator {
   const sign = desc ? -1 : 1
+  if (ranked) {
+    const v = values as Float64Array
+    return (a, b) => {
+      const x = v[a] as number
+      const y = v[b] as number
+      if (!x || !y) return x === y ? 0 : x ? -1 : 1
+      return x < y ? -sign : x > y ? sign : 0
+    }
+  }
   if (values instanceof Float64Array) {
     return (a, b) => {
       const x = values[a] as number

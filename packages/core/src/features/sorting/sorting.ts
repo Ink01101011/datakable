@@ -28,6 +28,7 @@ import {
   defaultIndexComparator,
   type IndexComparator,
   RANK,
+  type RankArray,
   sortFnIndexComparator,
   typeRank,
 } from './compare'
@@ -424,7 +425,15 @@ export const sorting = (opts: SortingOptions = {}) => {
           : (ctx.getColumnValues(id) ?? pathValues(ctx, id))
         const sortFn =
           col && !sortBy ? (fnField(col.def, 'sortFn') as SortFn | undefined) : undefined
-        return { id, col, desc: e.desc === true, values, sortFn, ranked: false }
+        return {
+          id,
+          col,
+          desc: e.desc === true,
+          values,
+          sortFn,
+          /** Its collation ranks, when it sorts by them (`auto`, a string column, large n). */
+          ranks: undefined as RankArray | undefined,
+        }
       })
 
       // Dev (§8.3): a sampled sortFn check; an invalid one falls back to the default comparator.
@@ -483,20 +492,25 @@ export const sorting = (opts: SortingOptions = {}) => {
           if (e.sortFn || e.values instanceof Float64Array) continue
           const ranks = ranksFor(ctx, e.id, e.values)
           if (ranks === undefined) computing = true
-          else if (ranks) {
-            e.values = ranks
-            e.ranked = true
-          }
+          else if (ranks) e.ranks = ranks
         }
         // Meanwhile: the previous order of these rows (or the input order); 'pending'.
         if (computing) return shown && shown.input === indices ? shown.output : indices
       }
-      const ranked = entries.some((e) => e.ranked)
-
+      const ranked = entries.some((e) => e.ranks)
       const build = (): IndexComparator => {
         const cmps = entries.map((e, k) => {
           const fn = e.sortFn
-          if (!fn) return defaultIndexComparator(e.values, e.desc, getCollator(ctx.emit))
+          if (!fn) {
+            return defaultIndexComparator(
+              // Ranks are kept narrow (#135); a comparator reads them as a Float64Array copy made
+              // for this sort: one kind of array, like an all-number column (R2 N3).
+              e.ranks ? new Float64Array(e.ranks) : e.values,
+              e.desc,
+              getCollator(ctx.emit),
+              !!e.ranks,
+            )
+          }
           const guarded: SortFn = (a, b) => {
             try {
               return fn(a, b)
@@ -544,7 +558,9 @@ export const sorting = (opts: SortingOptions = {}) => {
         // Integer keys: a single column with the default comparator (§6.4).
         const single = entries.length === 1 && !primary.sortFn
         const keys =
-          single && want !== 'native' ? intKeys(primary.values, indices, primary.desc) : undefined
+          single && want !== 'native'
+            ? intKeys(primary.values, indices, primary.desc, primary.ranks)
+            : undefined
         if (want !== 'auto' && want !== 'native') {
           if (keys) {
             try {
@@ -571,7 +587,7 @@ export const sorting = (opts: SortingOptions = {}) => {
         const choice = chooseAuto(keys)
         algorithm = choice.algorithm
         reason = `auto-${ranked ? 'ranked-' : ''}${choice.reason}`
-        return sortIntKeys(keys, choice.algorithm)
+        return sortIntKeys(keys, choice.algorithm, ranked)
       }
       const native = (why: string) => {
         algorithm = 'native'

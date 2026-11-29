@@ -18,6 +18,7 @@ import type { ColumnCache, SlicedFormatting } from './column-cache'
 import { type ResolvedColumn, type ResolvedColumns, resolveColumns } from './columns'
 import { checkStep, indexPrint, stepDiagnostics } from './dev-checks'
 import { allRows } from './indices'
+import { IDLE, type Idler } from './release'
 import { lazyRows, Row, type RowIssue, type RowSource } from './row'
 import type { Slicer } from './slice'
 import { inStepDiagnosticSetsError } from './status-rule'
@@ -64,6 +65,11 @@ export interface PipelineHost {
    * under the trigger of the run that started it. Without it nothing is sliced.
    */
   refresh?(trigger: Trigger): void
+  /**
+   * Background work (`ctx[IDLE]`, pipeline/release.ts) may start: not for a table that defers
+   * its async work on the server (§7.2: a server render leaves no timer behind).
+   */
+  idle?(): boolean
 }
 
 export interface Pipeline<T> {
@@ -314,7 +320,7 @@ export function createPipeline<T>(host: PipelineHost): Pipeline<T> {
     const { run: runId, trigger } = host.base()
     lastRun = { run: runId, trigger, steps: records }
 
-    const rowModelContext = (name: string): RowModelContext & SlicedFormatting => ({
+    const rowModelContext = (name: string): RowModelContext & SlicedFormatting & Idler => ({
       name,
       data,
       emit: stepEmit,
@@ -342,6 +348,10 @@ export function createPipeline<T>(host: PipelineHost): Pipeline<T> {
         const r = (slicer as Slicer).run(key, job, name)
         if (r === undefined) waiting++
         return r
+      },
+      // Background work (a `contains` filter's ids), where the table may leave a timer.
+      [IDLE]: (key, job) => {
+        if (host.idle?.()) (slicer as Slicer).idle(key, job, name)
       },
     })
 

@@ -29,7 +29,9 @@ server render, starting state from the URL with `initialState`, server-fetched r
     `search({ mode: 'server' })` and a fetcher whose first result you pass as `initialData`. To
     hide the unsearched rows instead, style the body of `[data-status="pending"]`.
 - **Time-sliced work never runs** on the server or for the first row model (building a search
-  index, ranking strings for a large sort), so it cannot make the two renders differ.
+  index, ranking strings for a large sort), so it cannot make the two renders differ. Nor does
+  the background work of a `contains` filter (2.3.0): a table that `useDataTable` creates on the
+  server starts none, so a server render leaves no timer behind.
 - **Diagnostics are complete when the render returns.** On the server, `useDataTable` (and so
   `<DataTable />`) delivers every diagnostic raised during the render to `onDiagnostic` before
   `renderToString` returns, so the server can read what it collected right after the render, e.g.

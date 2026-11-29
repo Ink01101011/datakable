@@ -1,5 +1,7 @@
 import { keepDiagnostics } from '../diagnostics/catalog'
+import { DEV } from '../diagnostics/env'
 import type { Emit, Trigger } from '../diagnostics/types'
+import { errorName } from '../intercept/classify'
 import { envDiagnostics } from './env-codes'
 
 keepDiagnostics(envDiagnostics)
@@ -16,6 +18,12 @@ export type SliceJob<R> = () => Iterator<unknown, R, undefined>
  * long-task budget (§9.3) with the rest of the pipeline run around them.
  */
 export const SLICE_MS = 8
+
+/**
+ * Background work ({@link Slicer.idle}) waits this long before its first slice: two frames at
+ * 60 Hz, so the slice does not run between the interaction that started it and its paint.
+ */
+export const IDLE_MS = 32
 
 export interface SlicerHost {
   readonly emit: Emit
@@ -35,6 +43,21 @@ export interface Slicer {
    * `undefined` until it has finished. A job that threw rethrows here, in the step that asks.
    */
   run<R>(key: object, job: SliceJob<R>, feature: string): R | undefined
+  /**
+   * Background work between pipeline runs (R5, 2.3.0): `job` starts after {@link IDLE_MS}, a
+   * slice per timer turn, unless one for `key` is running. No slice runs in the call, no row
+   * model waits for it and nothing is recomputed when it ends: the job changes what a later run
+   * costs, never its result. It stops when it returns, at {@link cancel}, or when it is called
+   * again for `key` without a job (from there nothing keeps the job or `key`, though its timer
+   * is still to fire); not at {@link end} (a memoised step asks for nothing).
+   *
+   * A job that throws (a bug in DataKable or a failed allocation: these jobs call no user code)
+   * ends there. It is not started again for `key`, so the runs that still offer it start
+   * nothing, and what it was to make cheaper stays as it was. Development reports the first one
+   * of a table as `DK_INTERNAL`, with the error as its cause (R6 S5: it ended with no report
+   * and was started again at every keystroke).
+   */
+  idle(key: object, job: SliceJob<unknown> | undefined, feature: string): void
   /** Starts a pipeline run: jobs that no step asks for until {@link end} are cancelled. */
   begin(): void
   end(): void
@@ -64,12 +87,25 @@ export function sliced<R>(
 }
 
 interface Task {
-  readonly key: object
-  readonly it: Iterator<unknown, unknown, undefined>
+  /** (Not kept for background work: its task waits on a timer, and would keep `key` with it.) */
+  readonly key: object | undefined
+  /**
+   * The job's iterator while it runs; dropped when it ends (#135). A finished generator keeps its
+   * parameters (V8): `buildIndex`'s run context, and through it every step output of that run.
+   */
+  it: Iterator<unknown, unknown, undefined> | undefined
   readonly trigger: Trigger
   readonly feature: string
   state: 'running' | 'done' | 'failed' | 'cancelled'
   value: unknown
+  /** Background work ({@link Slicer.idle}): {@link Slicer.end} leaves it running. */
+  readonly idle: boolean | undefined
+  /**
+   * Background work: the timer it waits on, cleared when it is stopped. (The frame that waits
+   * keeps the slicer, and through it the table and its data: 12.5 MB at 100k rows until the
+   * timer fired, in a reading taken right after `destroy()`.)
+   */
+  timer?: unknown
 }
 
 const now = (): number =>
@@ -81,12 +117,14 @@ type Scheduler = { yield?: () => Promise<void> }
 
 /** Runs `task` until it ends or `deadline` passes (checked at each `yield`). */
 function advance(task: Task, deadline: number) {
+  const it = task.it as Iterator<unknown, unknown, undefined>
   try {
     for (;;) {
-      const r = task.it.next()
+      const r = it.next()
       if (r.done) {
         task.state = 'done'
         task.value = r.value
+        task.it = undefined
         return
       }
       if (now() >= deadline) return
@@ -94,6 +132,7 @@ function advance(task: Task, deadline: number) {
   } catch (e) {
     task.state = 'failed'
     task.value = e
+    task.it = undefined
   }
 }
 
@@ -108,6 +147,8 @@ export function createSlicer(host: SlicerHost): Slicer {
   const running = new Set<Task>()
   let asked: Set<Task> | undefined
   let reported = false
+  /** Development: background work that threw was reported (once per table). */
+  let told = false
 
   function pause(feature: string): Promise<void> {
     const s = (globalThis as { scheduler?: Scheduler }).scheduler
@@ -121,8 +162,17 @@ export function createSlicer(host: SlicerHost): Slicer {
 
   async function drive(task: Task) {
     let late = false
+    // Background work waits on plain timers (no `DK_ENV_FALLBACK`: nothing waits for it).
+    let wait = IDLE_MS
     while (task.state === 'running') {
-      await pause(task.feature)
+      if (task.idle) {
+        await new Promise((resolve) => {
+          task.timer = setTimeout(resolve, wait)
+          // (Node: a timer that keeps no process alive.)
+          ;(task.timer as { unref?: () => void }).unref?.()
+        })
+      } else await pause(task.feature)
+      wait = 0
       if (task.state !== 'running') return
       const start = now()
       advance(task, start + SLICE_MS)
@@ -132,12 +182,56 @@ export function createSlicer(host: SlicerHost): Slicer {
     }
     // A job that ended past its slice's deadline: the recompute that applies its result (a whole
     // pipeline run) gets a task of its own instead of lengthening this one (#130).
-    if (late) {
+    if (late && !task.idle) {
       await pause(task.feature)
       if (task.state === 'cancelled') return
     }
     running.delete(task)
-    host.done(task.trigger)
+    if (!task.idle) host.done(task.trigger)
+    else if (task.state === 'failed') {
+      // Nothing asks for its error: the task stays as the mark that the work of its key failed.
+      const error = task.value
+      task.value = undefined
+      if (DEV && !told) {
+        told = true
+        host.emit(
+          'DK_INTERNAL',
+          {
+            op: 'pipeline:step',
+            problem: 'escaped',
+            slot: task.feature,
+            errorName: errorName(error) as string,
+            message: (error as { message?: unknown } | null | undefined)?.message,
+            fallback:
+              'its background work was stopped and is not started again for the same data ' +
+              '(results are not affected: the work only makes later runs cheaper)',
+          },
+          { cause: error },
+        )
+      }
+    }
+  }
+
+  /** Starts the job for `key`; its task is driven once it is in `running`. */
+  function launch(key: object, job: SliceJob<unknown>, feature: string, idle?: boolean): Task {
+    const task: Task = {
+      key: idle ? undefined : key,
+      it: job(),
+      trigger: host.trigger(),
+      feature,
+      state: 'running',
+      value: undefined,
+      idle,
+    }
+    tasks.set(key, task)
+    return task
+  }
+
+  /** Cancels `task`: its job and (background work) its timer are let go of. */
+  function stop(task: Task) {
+    task.state = 'cancelled'
+    task.it = undefined
+    clearTimeout(task.timer as never)
   }
 
   function result(task: Task): unknown {
@@ -152,15 +246,7 @@ export function createSlicer(host: SlicerHost): Slicer {
         asked?.add(known)
         return result(known) as R | undefined
       }
-      const task: Task = {
-        key,
-        it: job(),
-        trigger: host.trigger(),
-        feature,
-        state: 'running',
-        value: undefined,
-      }
-      tasks.set(key, task)
+      const task = launch(key, job, feature)
       advance(task, host.enabled() ? now() + SLICE_MS : Number.POSITIVE_INFINITY)
       if (task.state === 'running') {
         running.add(task)
@@ -169,6 +255,18 @@ export function createSlicer(host: SlicerHost): Slicer {
         void drive(task).catch(() => {})
       }
       return result(task) as R | undefined
+    },
+    idle(key, job, feature) {
+      const known = tasks.get(key)
+      if (known?.state === 'running') {
+        if (job) return
+        stop(known)
+        running.delete(known)
+      } else if (job && known?.state !== 'failed') {
+        const task = launch(key, job, feature, true)
+        running.add(task)
+        void drive(task).catch(() => {})
+      }
     },
     begin() {
       asked = new Set()
@@ -180,16 +278,16 @@ export function createSlicer(host: SlicerHost): Slicer {
       for (const task of running) {
         // A job that ended (done or failed) and waits for its task (`drive`) keeps its result for
         // a later ask, as one that ended in time does.
-        if (keep.has(task) || task.state !== 'running') continue
-        task.state = 'cancelled'
+        if (keep.has(task) || task.state !== 'running' || task.idle) continue
+        stop(task)
         running.delete(task)
-        tasks.delete(task.key)
+        tasks.delete(task.key as object)
       }
     },
     cancel() {
       for (const task of running) {
-        task.state = 'cancelled'
-        tasks.delete(task.key)
+        stop(task)
+        tasks.delete(task.key as object)
       }
       running.clear()
     },

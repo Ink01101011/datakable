@@ -190,7 +190,7 @@
     "check:catalog": "node scripts/check-catalog.mjs"
   },
   "dependencies": {
-    "ex-search": "2.1.1",
+    "ex-search": "2.2.0",
     "exsorted": "1.3.0",
     "kk-debounce": "1.1.0"
   },

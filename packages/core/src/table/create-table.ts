@@ -566,6 +566,8 @@ export function createTable<T, S extends TableState>(
     status,
     issues: (index) => schemaOutcome?.flagged?.get(index),
     flagMode: schemaIngest !== undefined && options.invalidRows === 'flag',
+    // §7.2: a table deferred on the server (`createDeferred`, no `document`) starts nothing.
+    idle: () => !deferring || typeof document !== 'undefined',
     // Time-sliced work ended (§9.1): 'pending' → the finished row model, never silent (§6.6).
     refresh: (t) => {
       if (destroyed) return

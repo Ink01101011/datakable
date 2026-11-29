@@ -55,6 +55,8 @@ export default [
     // unwrapped schema / fetcher (never silent, §8.6; user decision 2026-10-13): +216 B.
     // #78 (2.0.3): 15 → 14.75 KB, re-measured with the version pinned: 14,841 B (+263 B headroom).
     // 2.0.3 bug fixes (#86-#104; trimmed first, then raised as the owner allows for fixes): 15,094 B -> 15.00 KB (+266 B headroom).
+    // 2.3.0 R5 (the runner hands a feature the table's background work, `ctx[IDLE]`): 15,127 -> 15,166 B (+39 B), within the ratchet (194 B left).
+    // 2.3.0 R6 S1 + S5: 15,166 B, unchanged (neither the filter nor the slicer's background work is in this entry).
     limit: 15 * KB,
   },
   {
@@ -72,7 +74,16 @@ export default [
     // #78 (2.0.3): 24 → 23.75 KB, re-measured with the version pinned: 24,248 B (+72 B headroom).
     // 2.0.3 bug fixes (#86-#104; trimmed first, then raised as the owner allows for fixes): 24,569 B -> 24.25 KB (+263 B headroom).
     // 2.1.0 perf work (#95 incremental ranks, #97, #98 cache release, #99 memo rows; user decision 2026-11-05): 25,054 B -> 24.75 KB.
-    limit: 24.75 * KB,
+    // 2.3.0 (#136 / #135 finished sliced jobs): 25,235 B, within the ratchet.
+    // 2.3.0 #135 memory reductions (collation ranks at the narrowest width, ranks from 1, no distinct-string array in the rank state, one folded string per distinct `contains` cell text; owner rule, trimmed +220 -> +122 B first): 25,235 -> 25,357 B (+122 B) -> 25 KB.
+    // 2.3.0 R2 N3-N5 (a sort reads collation ranks as one Float64Array copy; `contains` shares folded strings past 1,024 texts, repeats read from 1,024 sampled rows; a cleared `contains` filter drops its folded cells; owner rule, trimmed first: keptBytes in one try, a shorter repeat sample, no try/finally): 25,357 -> 25,536 B (+179 B), within the 25 KB above (24.75 KB, the limit before 2.3.0, could not be restored).
+    // 2.3.0 R3 (speed back without the memory: a single-column sort reads collation ranks where they are, +108 B, 73 B of them for counting them itself; a `contains` filter over a repeating column keeps an id per row into its distinct folded texts and matches each text once per keystroke, a filter that is off holds its folded cells weakly, two small loops that V8 compiles within a keystroke, +274 B, 22 B of them for the fold that skips `normalize` where it cannot change the text; owner rule for a measured speed and memory win, trimmed first: the counting inside sortIntKeys instead of a sort function of its own, no conversion between the two shapes, the cells held by the feature's last run instead of a list of columns): 25,536 -> 25,918 B (+382 B) -> 25.5 KB.
+    // 2.3.0 R4 P2 (first keystroke back on mostly distinct columns: a `contains` filter estimates the column's distinct texts from its 1,024 sampled cells and gives ids only when they are at most 45 % of the rows, +86 B; the rows of the most frequent text share one folded string in a column that keeps a string per row, +47 B; owner rule for a measured speed win, trimmed first: no Set of drawn rows, no change of shape in the middle of a run, the shared string set before the loop instead of a test inside it, +250 -> +133 B): 25,918 -> 26,051 B (+133 B), within the 25.5 KB above (61 B left).
+    // 2.3.0 R5 (first keystroke back on columns of 5,000 to 45,000 texts and on mostly distinct columns with frequent values: a `contains` filter gives ids at once only to a column of few texts (64 among 1,024 sampled cells); any other column answers from a string per row and gets its ids afterwards, as background work of the table (`Slicer.idle`), which is the run of a column with ids over 8,192 rows at a time, up to three quarters of the rows distinct; the estimate of the distinct texts stays as a pre-check that starts no work on a column read as mostly distinct, +68 B; the work runs for every table but one deferred on the server, on timers that keep no Node process alive, +25 B; owner rule for a measured speed win with the memory kept, trimmed first: one driver for sliced and background tasks, the ids in the making kept as cells in their shape with ids, no loop of its own for the conversion, +317 -> +302 B before the pre-check; +29 B for sharing a frequent text's fold only from an eighth of the sampled cells; +26 B for work that keeps nothing once stopped, its timer cleared): 26,051 -> 26,501 B (+450 B), 133 B over 25.75 KB -> 26 KB, the smallest step that fits (123 B left).
+    // 2.3.0 R6 S1 + S5 (before a run over a column that the sampled cells show as one of few texts, the filter looks at the first 2,048 rows of the run: more than 512 distinct texts among those without an id, and the column gives its ids up, answers from a string per row and gets its ids from the background work, offered by that run; first keystroke over 100k rows whose sampled cells hold one text and whose other cells are distinct: 19.1 -> 7.8 ms, 9.4 in 2.2.0; the loop of the ids is untouched and called once per run, +161 B; background work that throws is not started again for its key and keeps nothing, the column drops the ids it was making, +19 B, its development report being DK_INTERNAL: no new code, no text in production; owner decision 2026-11-25: both fixed before 2.3.0 ships, the smallest ratchet step accepted; trimmed first: no count and no test in the loop of the ids, no second loop for a run that gives up, no copy of rows, the report without a code of its own): 26,501 -> 26,681 B (+180 B), 57 B over 26 KB -> 26.25 KB, the smallest step that fits (199 B left).
+    // 2.3.0 R7 T1 (the look reads 32 blocks of 64 rows spread over the run instead of its first 2,048 rows, so rare texts that sit together keep their ids; trimmed first: no Math.floor, the block start computed once per block, +39 -> +33 B): 26,681 -> 26,714 B (+33 B), within the 26.25 KB above; DataTable 37,085 -> 37,115 B, within its 36.25 KB (5 B left).
+    // 2.3.0 R8 U2 (the filter's background work a plain property, asked after the run, instead of an accessor): 26,714 -> 26,712 B (-2 B); DataTable 37,115 -> 37,113 B (7 B left).
+    limit: 26.25 * KB,
   },
   {
     name: '@datakable/core: createTable + columnFilters + sorting + pagination + search',
@@ -97,7 +108,14 @@ export default [
     // 2.1.1 #96 narrowing a longer query to the previous hits (canNarrow) + one read per row with ex-search 1.2.1 (owner rule; trimmed +99 -> +75 B first): 28,414 -> 28,489 B (+75 B) -> 28 KB.
     // 2.2.0 #96 (a) ex-search 2.1.1's word index kept per block of rows across keystrokes, items as a plain array-like (owner rule; trimmed +328 -> +176 B first): 28,518 -> 28,694 B (+176 B) -> 28.25 KB. Round 2 (one whole-value engine, quarter-slice runs; trimmed +77 -> +19 B): 28,713 B.
     // 2.2.0 release-gate fixes (R F1 word index kept up to a cap per data array + rows per slice by characters for long text; R F2 non-finite weight / threshold scored as 2.1.1; owner rule; trimmed first, core + search +617 -> +536 B): 28,742 -> 29,281 B (+539 B) -> 28.75 KB. Second review (R2 N1 search state within a 2 MiB allowance per data array, scores as 2-byte codes; N4 hits ranked in time slices; the index counted from whitespace, -201 B): 29,320 B.
-    limit: 28.75 * KB,
+    // 2.3.0 #136 ex-search 2.2.0 (its dictionaries of repeating keys counted in the word-index allowance; whole-value matching with an engine per call over that call's rows; owner rule; first version +111 B, trimmed to +73 B, then +50 B for the per-call engine, which took 4 ms off a narrowed keystroke): 29,357 -> 29,480 B (+123 B) -> 29 KB.
+    // 2.3.0 #135 finished sliced jobs: 29,500 B. #135 memory reductions (as core without search) + R F2 (an unknown `_dicts` shape counted as Infinity): 29,500 -> 29,669 B (+169 B), within the ratchet.
+    // 2.3.0 R2 N3-N5 (a sort reads collation ranks as one Float64Array copy; `contains` shares folded strings past 1,024 texts, repeats read from 1,024 sampled rows; a cleared `contains` filter drops its folded cells; owner rule, trimmed first: keptBytes in one try, a shorter repeat sample, no try/finally): 29,669 -> 29,829 B (+160 B) -> 29.25 KB.
+    // 2.3.0 R3 (as core without search: ranks counted where they are, `contains` ids and weakly held folded cells; owner rule, trimmed first): 29,829 -> 30,240 B (+411 B) -> 29.75 KB.
+    // 2.3.0 R4 P2 (as core without search; trimmed first): 30,240 -> 30,376 B (+136 B), within the 29.75 KB above (88 B left).
+    // 2.3.0 R5 (as core without search; trimmed first): 30,376 -> 30,837 B (+461 B), 117 B over 30 KB -> 30.25 KB, the smallest step that fits (139 B left).
+    // 2.3.0 R6 S1 + S5 (as core without search; trimmed first): 30,837 -> 31,030 B (+193 B), 54 B over 30.25 KB -> 30.5 KB, the smallest step that fits (202 B left).
+    limit: 30.5 * KB,
   },
   {
     name: 'datakable: createTable (default preset)',
@@ -121,7 +139,14 @@ export default [
     // 2.1.1 #96 narrowing (canNarrow), within the ratchet: 28,678 -> 28,757 B (+79 B).
     // 2.2.0 #96 (a) ex-search 2.1.1's word index kept per block of rows across keystrokes, items as a plain array-like (owner rule; trimmed +355 -> +169 B first): 28,785 -> 28,954 B (+169 B) -> 28.5 KB. Round 2: 28,980 B.
     // 2.2.0 release-gate fixes (R F1 word index kept up to a cap per data array + rows per slice by characters for long text; R F2 non-finite weight / threshold scored as 2.1.1; owner rule; trimmed first, core + search +617 -> +536 B): 29,027 -> 29,635 B (+608 B) -> 29 KB. Second review (as core + search): 29,657 B.
-    limit: 29 * KB,
+    // 2.3.0 #136 ex-search 2.2.0 (as core + search; owner rule, trimmed first, as core + search): 29,687 -> 29,795 B (+108 B) -> 29.25 KB.
+    // 2.3.0 #135 finished sliced jobs: 29,815 B. #135 memory reductions + R F2 (as core + search; owner rule, trimmed first): 29,815 -> 29,976 B (+161 B) -> 29.5 KB.
+    // 2.3.0 R2 N3-N5 (as core + search): 29,976 -> 30,150 B (+174 B), within the 29.5 KB above (29.25 KB, the limit before 2.3.0, could not be restored).
+    // 2.3.0 R3 (as core without search; owner rule, trimmed first): 30,150 -> 30,540 B (+390 B) -> 30 KB.
+    // 2.3.0 R4 P2 (as core without search; trimmed first): 30,540 -> 30,687 B (+147 B), within the 30 KB above (33 B left).
+    // 2.3.0 R5 (as core without search; trimmed first): 30,687 -> 31,135 B (+448 B), 159 B over 30.25 KB -> 30.5 KB, the smallest step that fits (97 B left).
+    // 2.3.0 R6 S1 + S5 (as core without search; trimmed first): 31,135 -> 31,333 B (+198 B), 101 B over 30.5 KB -> 30.75 KB, the smallest step that fits (155 B left).
+    limit: 30.75 * KB,
   },
   {
     name: 'datakable/react: useDataTable (default preset + react hook)',
@@ -150,7 +175,14 @@ export default [
     // 2.2.0 #96 (a) ex-search 2.1.1's word index kept per block of rows across keystrokes, within the ratchet: 30,529 -> 30,705 B (+176 B). Round 2 (trimmed +112 -> +12 B): 30,717 B, within the ratchet.
     // 2.2.0 #123 search option fuzzyMaxRows (new API: the effective distance per data version, and the kept scores keyed by it; owner rule, trimmed +53 -> +43 B first): 30,717 -> 30,760 B (+43 B) -> 30.25 KB.
     // 2.2.0 release-gate fixes (R F1 word index kept up to a cap per data array + rows per slice by characters for long text; R F2 non-finite weight / threshold scored as 2.1.1; owner rule; trimmed first, core + search +617 -> +536 B): 30,760 -> 31,359 B (+599 B) -> 30.75 KB. Second review (as core + search): 31,389 B.
-    limit: 30.75 * KB,
+    // 2.3.0 #136 ex-search 2.2.0 (as core + search; owner rule, trimmed first, as core + search): 31,420 -> 31,524 B (+104 B) -> 31 KB.
+    // 2.3.0 #135 finished sliced jobs: 31,543 B. #135 memory reductions + R F2 (as core + search): 31,543 -> 31,711 B (+168 B), within the ratchet.
+    // 2.3.0 R2 N3-N5 (as core + search): 31,711 -> 31,879 B (+168 B) -> 31.25 KB.
+    // 2.3.0 R3 (as core without search; owner rule, trimmed first): 31,879 -> 32,289 B (+410 B) -> 31.75 KB.
+    // 2.3.0 R4 P2 (as core without search; trimmed first): 32,289 -> 32,419 B (+130 B), within the 31.75 KB above (93 B left).
+    // 2.3.0 R5 (as core without search; trimmed first): 32,419 -> 32,866 B (+447 B), 98 B over 32 KB -> 32.25 KB, the smallest step that fits (158 B left).
+    // 2.3.0 R6 S1 + S5 (as core without search; trimmed first): 32,866 -> 33,070 B (+204 B), 46 B over 32.25 KB -> 32.5 KB, the smallest step that fits (210 B left).
+    limit: 32.5 * KB,
   },
   {
     name: 'datakable/react: DataTable (default preset + <DataTable />)',
@@ -179,6 +211,14 @@ export default [
     // 2.1.1 #96 fuzzy-0 split skip + narrowing (canNarrow), within the ratchet: 34,425 -> 34,508 B (+83 B).
     // 2.2.0 #96 (a) ex-search 2.1.1's word index kept per block of rows across keystrokes, items as a plain array-like (owner rule; trimmed first): 34,541 -> 34,725 B (+184 B) -> 34 KB. Round 2: 34,752 B.
     // 2.2.0 release-gate fixes (R F1 word index kept up to a cap per data array + rows per slice by characters for long text; R F2 non-finite weight / threshold scored as 2.1.1; owner rule; trimmed first, core + search +617 -> +536 B): 34,777 -> 35,365 B (+588 B) -> 34.75 KB (34.5 KB left it 34 B over). Second review (as core + search): 35,394 B.
-    limit: 34.75 * KB,
+    // 2.3.0 #136 ex-search 2.2.0 (as core + search), within the ratchet: 35,425 -> 35,541 B (+116 B).
+    // 2.3.0 #135 finished sliced jobs: 35,560 B. #135 memory reductions + R F2 (as core + search; owner rule, trimmed first): 35,560 -> 35,717 B (+157 B) -> 35 KB.
+    // 2.3.0 R2 N3-N5 (as core + search): 35,717 -> 35,883 B (+166 B) -> 35.25 KB (34.75 KB, the limit before 2.3.0, could not be restored).
+    // 2.3.0 R3 (as core without search; owner rule, trimmed first): 35,883 -> 36,276 B (+393 B) -> 35.5 KB.
+    // 2.3.0 R4 P2 (as core without search; owner rule for a measured speed win, trimmed first): 36,276 -> 36,429 B (+153 B), 77 B over 35.5 KB -> 35.75 KB, the smallest step (179 B left). Without the shared string it is 36,369 B, 17 B over.
+    // 2.3.0 R5 (as core without search; trimmed first): 36,429 -> 36,882 B (+453 B), 18 B over 36 KB -> 36.25 KB, the smallest step that fits (238 B left).
+    // 2.3.0 R6 S1 + S5 (as core without search; trimmed first): 36,882 -> 37,085 B (+203 B), within the 36.25 KB above (35 B left).
+    // 2.3.0 FIX10 #135 (`contains` ids made at once start at two bytes when the sample estimates more than 255 texts: the next keystroke 0.4 ms instead of 2.1 on Node 22; owner rule for a measured speed win, trimmed first: no trim reaches 36.25 KB, the largest, dropping the width test of the widening, saves 25 B and copies the ids once more mid-run): 37,113 -> 37,163 B (+50 B), 43 B over 36.25 KB -> 36.5 KB, the smallest step that fits (213 B left).
+    limit: 36.5 * KB,
   },
 ]
