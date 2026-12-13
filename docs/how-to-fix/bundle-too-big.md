@@ -25,11 +25,11 @@ which is not enforced: the entries with features are above it. In 2.4.0:
 
 | Import | Size | Limit (CI) | Spec target |
 |---|---|---|---|
-| `@datakable/core`: `createTable` | 14.81 KB | 15 KB | ≤ 15 KB |
-| `@datakable/core`: `createTable` + `columnFilters` + `sorting` + `pagination` | 26.29 KB | 26.5 KB | ≤ 24 KB |
-| `datakable`: `createTable` (default preset) | 30.88 KB | 31 KB | ≤ 27 KB |
-| `datakable/react`: `useDataTable` (default preset) | 32.57 KB | 32.75 KB | ≤ 28.5 KB |
-| `datakable/react`: `<DataTable />` (default preset) | 36.51 KB | 36.75 KB | ≤ 32.5 KB |
+| `@datakable/core`: `createTable` | 14.86 KB | 15 KB | ≤ 15 KB |
+| `@datakable/core`: `createTable` + `columnFilters` + `sorting` + `pagination` | 26.33 KB | 26.5 KB | ≤ 24 KB |
+| `datakable`: `createTable` (default preset) | 30.93 KB | 31 KB | ≤ 27 KB |
+| `datakable/react`: `useDataTable` (default preset) | 32.61 KB | 32.75 KB | ≤ 28.5 KB |
+| `datakable/react`: `<DataTable />` (default preset) | 36.56 KB | 36.75 KB | ≤ 32.5 KB |
 
 The dependencies add, gzip: 6.43 KB for search (ex-search 2.3.0's `ExSearch` and `Scorer`; it
 takes its sorts from `exsorted` now, 9.73 KB with them when nothing else brings them; 2.2.0 was
