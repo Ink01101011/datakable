@@ -81,8 +81,8 @@ export function TradesTable({ trades }: { trades: Trade[] }) {
 
 ## See also
 
-- [Status model](../../packages/core/README.md#status-model) — what `pending` means.
-- [explain()](../../packages/core/README.md#explain-and-explainrow) in `@datakable/core`.
+- [Status model](../packages/core.md#status-model) — what `pending` means.
+- [explain()](../packages/core.md#explain-and-explainrow) in `@datakable/core`.
 - [Performance](../how-to-use/performance.md) and [Diagnostics](../how-to-use/diagnostics.md) — the
   guides.
 - [Memory and speed with many rows](../how-to-fix/large-data.md) — troubleshooting.

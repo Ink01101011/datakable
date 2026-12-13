@@ -230,8 +230,11 @@ describe('contains memory at 100k rows (R2 N4, N5)', () => {
       set(t, { type: 'equals', value: 'City 1 XyXyXyXyXy' })
       set(t, undefined)
     }
-    // Twice: the first reading of a file carries 0.38 MB that a later one does not.
-    await kept(data, rows(5_000), equalsCleared)
+    // Twice: the first reading of a file carries 0.38 MB that a later one does not (every row's
+    // index, one array per data array, shared by its tables). #135: it is held weakly, by the
+    // tables that show every row, so the first table stays alive to the end: collected, it would
+    // take the array with it, and `base` would carry a new one.
+    const first = await kept(data, rows(5_000), equalsCleared)
     const base = await kept(data, rows(5_000), equalsCleared)
     // R5: each once the ids are made (a filter emptied before that lets go of its strings per
     // row, as the next test has it).
@@ -274,6 +277,7 @@ describe('contains memory at 100k rows (R2 N4, N5)', () => {
       if (least === 1) expect(again).toBe(1)
       else expect(again).toBeGreaterThanOrEqual(least)
     }
+    expect(first.t.getData()).toBe(data)
     // Typed back, `cleared` and `replaced` have a string per row again and background work to
     // make their ids, which keeps each table and its data until it ends. Not left to the next
     // test: their 10 MB were let go during its readings (40 ms into it here; on a slow CI runner

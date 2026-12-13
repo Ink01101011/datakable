@@ -152,7 +152,7 @@ exists)
 
 ## See also
 
-- [`datakable` SSR](../../packages/datakable/README.md#ssr) — the full server-mode example, and
+- [`datakable` SSR](../packages/datakable.md#ssr) — the full server-mode example, and
   `createDeferred` / `startTable` for your own bindings.
 - [The loading state never ends](loading-never-ends.md)
 - Guide: [server rendering (SSR)](../how-to-use/ssr.md).

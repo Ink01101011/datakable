@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675" role="img" aria-label="Bar chart: at 500,000 rows, adding the city to a sort by name takes one task of 89.0 ms in DataKable 2.2.0, 111.0 ms in 2.3.0 and 30.6 ms in 2.4.0. A sort by age, then name, in the same runs: 98.7 ms, 128.2 ms and 99.8 ms.">
+<defs>
+<filter id="rough" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="5" xChannelSelector="R" yChannelSelector="G"/></filter>
+<filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="10" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<pattern id="hatch-after" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(-40)"><line x1="0" y1="0" x2="0" y2="12" stroke="#0969DA" stroke-width="4"/></pattern>
+<pattern id="hatch-before" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(-40)"><line x1="0" y1="0" x2="0" y2="12" stroke="#8C959F" stroke-width="4"/></pattern>
+<pattern id="hatch-other" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(-40)"><line x1="0" y1="0" x2="0" y2="12" stroke="#1F2328" stroke-width="4"/></pattern>
+<radialGradient id="bgGlow" cx="50%" cy="60%" r="55%"><stop offset="0" stop-color="#0969DA" stop-opacity="0.10"/><stop offset="1" stop-color="#0969DA" stop-opacity="0"/></radialGradient>
+</defs>
+<rect width="1200" height="675" fill="#FFFFFF"/>
+<g font-family="'Patrick Hand', 'Patrick Hand', 'Caveat', cursive">
+<text x="60" y="78" font-size="40" font-weight="700" fill="#1F2328">Same 500,000 rows. Same sort by name, then city.</text>
+<text x="60" y="128" font-size="40" font-weight="700" fill="#0969DA">DataKable 2.4 does it in 31 ms, not 111.</text>
+<g filter="url(#rough)" stroke-linecap="round">
+<line x1="140" y1="540" x2="1120" y2="540" stroke="#1F2328" stroke-width="3"/>
+<line x1="140" y1="540" x2="140" y2="215" stroke="#1F2328" stroke-width="3"/>
+<rect x="228" y="356" width="150" height="184" fill="url(#hatch-other)" stroke="#1F2328" stroke-width="4"/>
+<rect x="555" y="311" width="150" height="229" fill="url(#hatch-before)" stroke="#8C959F" stroke-width="4"/>
+<rect x="882" y="477" width="150" height="63" fill="url(#hatch-after)" stroke="#0969DA" stroke-width="4"/>
+</g>
+<text x="118" y="236" font-size="18" fill="#656D76" text-anchor="end">150</text>
+<text x="118" y="546" font-size="18" fill="#656D76" text-anchor="end">0</text>
+<text transform="translate(70 385) rotate(-90)" font-size="18" fill="#656D76" text-anchor="middle">longest task, ms (lower is better)</text>
+<text x="303" y="342" font-size="26" font-weight="700" fill="#1F2328" text-anchor="middle">89.0 ms</text>
+<text x="303" y="576" font-size="22" fill="#424A53" text-anchor="middle">2.2.0</text>
+<text x="303" y="600" font-size="15" fill="#656D76" text-anchor="middle">age, then name: 98.7 ms</text>
+<text x="630" y="297" font-size="26" font-weight="700" fill="#656D76" text-anchor="middle">111.0 ms</text>
+<text x="630" y="576" font-size="22" fill="#424A53" text-anchor="middle">2.3.0</text>
+<text x="630" y="600" font-size="15" fill="#656D76" text-anchor="middle">age, then name: 128.2 ms</text>
+<text x="630" y="201" font-size="21" fill="#424A53" text-anchor="middle">over the 50 ms</text>
+<text x="630" y="227" font-size="21" fill="#424A53" text-anchor="middle">task budget</text>
+<path d="M 626 237 C 618 247, 638 253, 630 265" fill="none" stroke="#424A53" stroke-width="2.5"/>
+<path d="M 622 256 L 630 267 L 639 257" fill="none" stroke="#424A53" stroke-width="2.5" stroke-linejoin="round"/>
+<text x="957" y="459" font-size="48" font-weight="700" fill="#0969DA" text-anchor="middle">30.6 ms</text>
+<text x="957" y="576" font-size="22" fill="#0969DA" text-anchor="middle">2.4.0</text>
+<text x="957" y="600" font-size="15" fill="#656D76" text-anchor="middle">age, then name: 99.8 ms</text>
+</g>
+<text x="60" y="652" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#656D76">500k rows, 6 cities · Node 22.22.3, production · median of 21 processes · 2026-12-13 · docs/eval-data/2.4.0-node22.jsonl</text>
+<text x="1140" y="652" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="800" fill="#1F2328" text-anchor="end">Data<tspan fill="#0969DA">Kable</tspan></text>
+</svg>

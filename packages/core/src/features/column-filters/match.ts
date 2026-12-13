@@ -101,6 +101,8 @@ interface Folds {
   texts: (string | undefined)[]
   /** With ids: every row has been read (each string cell has its id), by a run or by {@link toIds}. */
   all?: boolean
+  /** With ids made at once: the sampled texts are long ({@link begin}), see {@link byIds}. */
+  long?: boolean
   /**
    * A string per row: the ids in the making ({@link toIds}: the cells up to row `r` in the
    * shape with ids, and the id of each text met so far in `seen`), `0` when the column keeps
@@ -188,7 +190,8 @@ const MOST = 0.75
  *   at the column's 256th text, the run's compiled loop was thrown away on Node 22 and compiled
  *   again by the next keystroke: 100k rows, 3,000 texts of their own in the last rows, 2.0 ms
  *   against 1.2 to 1.45 in 2.2.0. A column of a few hundred rare texts that the sample reads
- *   once each keeps a byte per row more than its texts need.)
+ *   once each keeps a byte per row more than its texts need.) `3` and `4` are `1` and `2` for
+ *   texts of more than {@link LONG} characters on average among the cells read (#142).
  * - else a string per row, with the text read most often if it holds at least an eighth of the
  *   cells (its rows then share one string; finding them is a pass over the column, 0.7 to
  *   1.5 ms at 100k rows, which a rarer text does not repay in folds saved) and whether the
@@ -205,7 +208,7 @@ const MOST = 0.75
  * values among distinct ones fill the "twice" count), it is counted exactly by {@link toIds}:
  * the estimate decides no keystroke's speed.
  */
-function begin(values: ColumnValues): 1 | 2 | [top: string | undefined, distinct: boolean] {
+function begin(values: ColumnValues): 1 | 2 | 3 | 4 | [top: string | undefined, distinct: boolean] {
   const n = values.length
   /** Per text: the row it was read at (once), or minus the number of rows (-2, -3, ...). */
   const at = new Map<string, number>()
@@ -213,6 +216,7 @@ function begin(values: ColumnValues): 1 | 2 | [top: string | undefined, distinct
   let cells = 0
   let top: string | undefined
   let most = 0
+  let chars = 0
   for (let i = 0; i < SAMPLE; i++) {
     x = (x * 48_271) % 2_147_483_647
     const r = x % n
@@ -221,6 +225,7 @@ function begin(values: ColumnValues): 1 | 2 | [top: string | undefined, distinct
       const p = at.get(v)
       if (p !== r) {
         cells++
+        chars += v.length
         const c = p === undefined ? r : p < 0 ? p - 1 : -2
         at.set(v, c)
         if (c < most) {
@@ -236,7 +241,12 @@ function begin(values: ColumnValues): 1 | 2 | [top: string | undefined, distinct
     if (c >= 0) once++
     else if (c > -3) twice++
   }
-  if (at.size <= FEW) return (n * once) / cells + at.size - once > 255 ? 2 : 1
+  if (at.size <= FEW)
+    return (((n * once) / cells + at.size - once > 255 ? 2 : 1) + (chars > LONG * cells ? 2 : 0)) as
+      | 1
+      | 2
+      | 3
+      | 4
   // The rows of rare texts, and how many texts they hold.
   const rare = (n * once) / cells
   const pool = (once * once) / (2 * twice)
@@ -274,6 +284,36 @@ type Run = NonNullable<Extract<Compiled, { kind: 'test' }>['run']>
  */
 const FIRST = 2048
 const BAIL = 512
+
+/**
+ * Texts longer than this on average (in the sample) are looked up by {@link byIds}'s `find`
+ * first: by their length and five of their characters, in {@link SLOTS} slots that each keep the
+ * last row read there, that row's id taken only when its text is equal (`===`), else the `Map`.
+ * A `Map` lookup reads the whole text of a string that V8 12.4 has not internalized (#142: 100k
+ * rows of 50 texts of 218 characters, a string per row, first keystroke 40.5 ms with the `Map`
+ * alone, 13.4 ms with `find`, 28.8 ms in 2.2.0; rows that share one string per text pay `find`
+ * on top of a cheap `Map` lookup, 7.5 ms against 6.7; Node 22, medians of 31 processes).
+ */
+const LONG = 15
+const SLOTS = 1024
+
+/** {@link byIds}'s `find`, made only for a column of long texts ({@link LONG}). */
+const finder = (values: ColumnValues) => {
+  const at = new Uint32Array(SLOTS)
+  return (v: string, r: number, ids: Ids) => {
+    const l = v.length
+    const q = l >> 2
+    const h =
+      (((((l * 31 + v.charCodeAt(0)) * 31 + v.charCodeAt(q)) * 31 + v.charCodeAt(l >> 1)) * 31 +
+        v.charCodeAt(l - 1 - q)) *
+        31 +
+        v.charCodeAt(l - 1)) &
+      (SLOTS - 1)
+    const p = at[h] as number
+    at[h] = r
+    return values[p] === v && (ids[p] as number)
+  }
+}
 
 /** The run of a `contains` filter over a column with a string per row ({@link Folds}). */
 const byRow =
@@ -322,6 +362,7 @@ const byIds =
     let ids = f.ids as Ids
     /** Per id, this needle: 1 no match, 2 match (0: not tested yet). */
     const hit = new Uint8Array(values.length + 1)
+    const find = f.long ? finder(values) : undefined
     let k = 0
     for (let i = 0; i < n; i++) {
       const r = rows[i] as number
@@ -334,7 +375,7 @@ const byIds =
         }
         // (A Map key becomes an internalized string in V8: the cell text, never a folded one,
         // on which `includes` then took twice as long until the next collection.)
-        id = seen.get(v) as number
+        id = find?.(v, r, ids) || (seen.get(v) as number)
         if (!id) {
           id = texts.push(pre?.[r] ?? fold(v)) - 1
           seen.set(v, id)
@@ -450,7 +491,11 @@ function contains(fv: unknown, values: ColumnValues): Compiled {
     const shape = begin(values)
     if (typeof shape === 'number') {
       const n = values.length
-      f = { ids: shape > 1 ? new Uint16Array(n) : new Uint8Array(n), texts: [undefined] }
+      f = {
+        ids: shape & 1 ? new Uint8Array(n) : new Uint16Array(n),
+        texts: [undefined],
+        long: shape > 2,
+      }
     } else {
       f = { texts: new Array<string | undefined>(values.length) }
       if (shape[1]) f.to = 0

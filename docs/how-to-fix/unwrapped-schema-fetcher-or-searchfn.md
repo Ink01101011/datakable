@@ -97,8 +97,8 @@ is memoised per function.
 
 ## See also
 
-- [`@datakable/core` schema validation](../../packages/core/README.md#schema-validation) and
-  [server mode](../../packages/core/README.md#server-mode)
+- [`@datakable/core` schema validation](../packages/core.md#schema-validation) and
+  [server mode](../packages/core.md#server-mode)
 - [The bundle is too big](bundle-too-big.md)
 - Guides: [opt-in wrappers](../how-to-use/entry-points.md#opt-in-wrappers), [schema
   validation](../how-to-use/schema-validation.md), [server mode](../how-to-use/server-mode.md),

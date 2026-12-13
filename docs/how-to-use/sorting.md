@@ -199,8 +199,9 @@ one scan of the keys:
 - A single column of safe-integer keys (numbers, `Date`s) with the default comparator: `tim` when
   nearly sorted, `counting` when the key range is at most 4 × n (and at most 1,000,000), `radix`
   for a wide range from 10,000 rows, `tim` otherwise.
-- Strings (below 10,000 rows: see the next item), floats, several sort keys or a `sortFn`:
-  `native` (`Array.prototype.sort`, stable).
+- Strings (below 10,000 rows: see the next item), floats, several sort keys (but several string
+  columns from 10,000 rows: the next item) or a `sortFn`: `native` (`Array.prototype.sort`,
+  stable).
 - From 10,000 rows, a string column is first turned into collation ranks (integer keys) by a
   time-sliced job; meanwhile the row model shows the previous order with `status: 'pending'`.
   The first string sort on a page also builds the collator, which loads the browser's collation
@@ -213,8 +214,12 @@ one scan of the keys:
   (2.3.0; 8 bytes before), and no array of the column's distinct strings (2.3.0).
   A sort by that one column sorts its ranks as integer keys, with the rules of the first item:
   usually `counting`, which from 2.3.0 counts the ranks where they are, so sorting the column the
-  other way, or again after a filter changes, compares no string. A sort by several columns
-  compares the ranks of each string column with `native`.
+  other way, or again after a filter changes, compares no string. A sort by several string
+  columns sorts the ranks of each column in turn in the same way, the last column first (2.4.0):
+  each pass keeps the order of the pass before among rows with the same key, which gives the
+  order of comparing column by column without calling a comparator. A sort by several columns
+  where one is a number column or has a `sortFn` compares the ranks of its string columns with
+  `native`.
 
 A named algorithm forces it: `radix` and `counting` need a single column of safe-integer keys and
 fall back to `auto` otherwise (`DK_OPTION_NO_EFFECT`). A function receives a copy of the row

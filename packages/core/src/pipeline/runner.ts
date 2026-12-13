@@ -96,7 +96,7 @@ export interface Pipeline<T> {
 
 /**
  * One step of the last run (`explain` / `explainRow`, §8.4): references to the index arrays the
- * step memo holds anyway, never copies. `cached`: served from the memo; `failed`: the step threw or
+ * step memo holds anyway, never copies (the first step's `input`, every row, is read when asked). `cached`: served from the memo; `failed`: the step threw or
  * returned a bad output and passed its input through.
  */
 export interface RunRecord {
@@ -115,7 +115,8 @@ export interface StepRecord {
 }
 
 interface StepMemo {
-  input: Uint32Array
+  /** The step's input; for the first step the data array, whose every row is its input (#135). */
+  input: Uint32Array | readonly unknown[]
   state: unknown
   columns: readonly unknown[]
   output: Uint32Array
@@ -355,13 +356,39 @@ export function createPipeline<T>(host: PipelineHost): Pipeline<T> {
       },
     })
 
-    function step(f: AnyFeature, input: Uint32Array): Uint32Array {
+    /** A step's record, in a scope of its own: it must not hold the array `step` reads. */
+    const record = (
+      feature: AnyFeature,
+      rows: Uint32Array | undefined,
+      output: Uint32Array,
+      cached: boolean,
+      failed: boolean,
+    ) =>
+      records.push({
+        feature,
+        get input() {
+          return rows ?? allRows(data)
+        },
+        output,
+        cached,
+        failed,
+      })
+
+    /**
+     * `rows`: the step's input, `undefined` for the first step: every row (`allRows`), read only
+     * when that step runs. Its memo is keyed by the data array instead and its record reads the
+     * array when asked (#135): once a first step answered with another array (a filter that
+     * removed rows), nothing holds 4 bytes per row until the step runs again.
+     */
+    function step(f: AnyFeature, rows: Uint32Array | undefined): Uint32Array {
       const slice = state[f.name]
       const m = memo.get(f)
-      if (m && m.input === input && Object.is(m.state, slice) && m.columns === columns) {
-        records.push({ feature: f, input, output: m.output, cached: true, failed: false })
+      const key = rows ?? data
+      if (m && m.input === key && Object.is(m.state, slice) && m.columns === columns) {
+        record(f, rows, m.output, true, false)
         return m.output
       }
+      const input = rows ?? allRows(data)
       let ok = false
       const flagged = flags.count
       const waited = waiting
@@ -405,13 +432,13 @@ export function createPipeline<T>(host: PipelineHost): Pipeline<T> {
       // A counted in-step diagnostic (status rule): 'error' with the step's output, re-run next time.
       // A step waiting on sliced work returned a stand-in: re-run next time too.
       if (ok && flags.count === flagged) {
-        if (waiting === waited) memo.set(f, { input, state: slice, columns, output })
+        if (waiting === waited) memo.set(f, { input: key, state: slice, columns, output })
         else memo.delete(f)
       } else {
         failed = true
         memo.delete(f)
       }
-      records.push({ feature: f, input, output, cached: false, failed: !ok })
+      record(f, rows, output, false, !ok)
       return output
     }
 
@@ -422,12 +449,13 @@ export function createPipeline<T>(host: PipelineHost): Pipeline<T> {
     slicer?.begin()
     try {
       void host.runtime.run('pipeline:run', ctx, () => {
-        let indices = allRows(data)
+        let rows: Uint32Array | undefined
         let filteredCount = -1
         for (const f of steps) {
-          if (f.stage === 'paginate' && filteredCount < 0) filteredCount = indices.length
-          indices = step(f, indices)
+          if (f.stage === 'paginate' && filteredCount < 0) filteredCount = (rows ?? data).length
+          rows = step(f, rows)
         }
+        const indices = rows ?? allRows(data)
         if (filteredCount < 0) filteredCount = indices.length
         // Sliced work in progress is 'pending', below every other status (§6.6 precedence).
         const outside = host.status()

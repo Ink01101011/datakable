@@ -121,8 +121,8 @@ console.log(events) // [['table_action', { action: 'toggleSort' }], ['table_acti
 
 ## See also
 
-- [Diagnostics](../../packages/core/README.md#diagnostics) and
-  [explain()](../../packages/core/README.md#explain-and-explainrow) in `@datakable/core`.
+- [Diagnostics](../packages/core.md#diagnostics) and
+  [explain()](../packages/core.md#explain-and-explainrow) in `@datakable/core`.
 - [Error reporting](error-reporting.md) — `onDiagnostic` for problems rather than events.
 - [Custom features and interceptors](../how-to-use/custom-features-and-interceptors.md) and
   [Diagnostics](../how-to-use/diagnostics.md) — the guides.

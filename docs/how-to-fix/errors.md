@@ -537,7 +537,7 @@ prints (development console):
 
 `warn` · development only · fault test: [data-mutation.test.ts](../../packages/core/src/table/data-mutation.test.ts)
 
-**Problem.** `options.data` was passed again as the same array, but its contents changed since it was ingested. DataKable re-reads data only when the array reference changes, so the table keeps showing the previous rows. A sample of rows is compared (bounded cost).
+**Problem.** `options.data` was passed again as the same array, but its contents changed since it was ingested. DataKable re-reads data only when the array reference changes, so the table keeps showing the previous rows. The length and a sample of 16 rows are compared (bounded cost), so a row changed in place outside the sample is not reported: the check is a development hint, not a guard. Since 2.4.0 a searched column whose values repeat keeps scoring such a row's old value until a new array arrives (from 1,024 rows).
 
 **Common causes.**
 

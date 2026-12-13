@@ -57,6 +57,7 @@ export default [
     // 2.0.3 bug fixes (#86-#104; trimmed first, then raised as the owner allows for fixes): 15,094 B -> 15.00 KB (+266 B headroom).
     // 2.3.0 R5 (the runner hands a feature the table's background work, `ctx[IDLE]`): 15,127 -> 15,166 B (+39 B), within the ratchet (194 B left).
     // 2.3.0 R6 S1 + S5: 15,166 B, unchanged (neither the filter nor the slicer's background work is in this entry).
+    // 2.4.0 #135 M135 (a filter's output an array of its own size, the index of every row held weakly; 681145e): 15,166 -> 15,218 B (+52 B), within the ratchet. #139 S139 (a pass of integer keys per string sort column; 16c4dc8): 15,218 -> 15,218 B (unchanged), within the ratchet. FIX1 (R1 F2: the five-character lookup made only for long texts): 15,218 -> 15,218 B (unchanged); 142 B left.
     limit: 15 * KB,
   },
   {
@@ -83,7 +84,9 @@ export default [
     // 2.3.0 R6 S1 + S5 (before a run over a column that the sampled cells show as one of few texts, the filter looks at the first 2,048 rows of the run: more than 512 distinct texts among those without an id, and the column gives its ids up, answers from a string per row and gets its ids from the background work, offered by that run; first keystroke over 100k rows whose sampled cells hold one text and whose other cells are distinct: 19.1 -> 7.8 ms, 9.4 in 2.2.0; the loop of the ids is untouched and called once per run, +161 B; background work that throws is not started again for its key and keeps nothing, the column drops the ids it was making, +19 B, its development report being DK_INTERNAL: no new code, no text in production; owner decision 2026-11-25: both fixed before 2.3.0 ships, the smallest ratchet step accepted; trimmed first: no count and no test in the loop of the ids, no second loop for a run that gives up, no copy of rows, the report without a code of its own): 26,501 -> 26,681 B (+180 B), 57 B over 26 KB -> 26.25 KB, the smallest step that fits (199 B left).
     // 2.3.0 R7 T1 (the look reads 32 blocks of 64 rows spread over the run instead of its first 2,048 rows, so rare texts that sit together keep their ids; trimmed first: no Math.floor, the block start computed once per block, +39 -> +33 B): 26,681 -> 26,714 B (+33 B), within the 26.25 KB above; DataTable 37,085 -> 37,115 B, within its 36.25 KB (5 B left).
     // 2.3.0 R8 U2 (the filter's background work a plain property, asked after the run, instead of an accessor): 26,714 -> 26,712 B (-2 B); DataTable 37,115 -> 37,113 B (7 B left).
-    limit: 26.25 * KB,
+    // 2.4.0 #142 (ids made at once over a column whose sampled texts are long look a row's text up by its length and five of its characters in 1,024 slots, confirmed by `===`, before the Map: first `contains` keystroke over 100k rows of 50 texts of 218 characters, a string per row, faster than 2.2.0 again; owner decision 2026-12-13, the five ratchets raised; trimmed first: the lookup's result as `===` && id, -1 B; three characters read instead of five, -17 B, not taken: fewer slots for short texts): 26,763 -> 26,922 B (+159 B), 42 B over 26.25 KB -> 26.5 KB, the smallest step that fits (214 B left).
+    // 2.4.0 #135 M135 (a filter's output an array of its own size, the index of every row held weakly; 681145e): 26,922 -> 26,965 B (+43 B), within the ratchet. #139 S139 (a pass of integer keys per string sort column; 16c4dc8): 26,965 -> 27,017 B (+52 B), within the ratchet. FIX1 (R1 F2: the five-character lookup made only for long texts): 27,017 -> 27,016 B (-1 B); 120 B left.
+    limit: 26.5 * KB,
   },
   {
     name: '@datakable/core: createTable + columnFilters + sorting + pagination + search',
@@ -115,7 +118,9 @@ export default [
     // 2.3.0 R4 P2 (as core without search; trimmed first): 30,240 -> 30,376 B (+136 B), within the 29.75 KB above (88 B left).
     // 2.3.0 R5 (as core without search; trimmed first): 30,376 -> 30,837 B (+461 B), 117 B over 30 KB -> 30.25 KB, the smallest step that fits (139 B left).
     // 2.3.0 R6 S1 + S5 (as core without search; trimmed first): 30,837 -> 31,030 B (+193 B), 54 B over 30.25 KB -> 30.5 KB, the smallest step that fits (202 B left).
-    limit: 30.5 * KB,
+    // 2.4.0 #142 (as core without search; owner decision 2026-12-13): 31,177 -> 31,316 B (+139 B), 84 B over 30.5 KB -> 30.75 KB, the smallest step that fits (172 B left).
+    // 2.4.0 #135 M135 (a filter's output an array of its own size, the index of every row held weakly; 681145e): 31,316 -> 31,389 B (+73 B), within the ratchet. #139 S139 (a pass of integer keys per string sort column; 16c4dc8): 31,389 -> 31,440 B (+51 B), within the ratchet. FIX1 (R1 F2: the five-character lookup made only for long texts): 31,440 -> 31,440 B (unchanged); 48 B left.
+    limit: 30.75 * KB,
   },
   {
     name: 'datakable: createTable (default preset)',
@@ -146,7 +151,9 @@ export default [
     // 2.3.0 R4 P2 (as core without search; trimmed first): 30,540 -> 30,687 B (+147 B), within the 30 KB above (33 B left).
     // 2.3.0 R5 (as core without search; trimmed first): 30,687 -> 31,135 B (+448 B), 159 B over 30.25 KB -> 30.5 KB, the smallest step that fits (97 B left).
     // 2.3.0 R6 S1 + S5 (as core without search; trimmed first): 31,135 -> 31,333 B (+198 B), 101 B over 30.5 KB -> 30.75 KB, the smallest step that fits (155 B left).
-    limit: 30.75 * KB,
+    // 2.4.0 #142 (as core without search; owner decision 2026-12-13): 31,479 -> 31,618 B (+139 B), 130 B over 30.75 KB -> 31 KB, the smallest step that fits (126 B left).
+    // 2.4.0 #135 M135 (a filter's output an array of its own size, the index of every row held weakly; 681145e): 31,618 -> 31,677 B (+59 B), within the ratchet. #139 S139 (a pass of integer keys per string sort column; 16c4dc8): 31,677 -> 31,737 B (+60 B), within the ratchet. FIX1 (R1 F2: the five-character lookup made only for long texts): 31,737 -> 31,730 B (-7 B); 14 B left.
+    limit: 31 * KB,
   },
   {
     name: 'datakable/react: useDataTable (default preset + react hook)',
@@ -182,7 +189,9 @@ export default [
     // 2.3.0 R4 P2 (as core without search; trimmed first): 32,289 -> 32,419 B (+130 B), within the 31.75 KB above (93 B left).
     // 2.3.0 R5 (as core without search; trimmed first): 32,419 -> 32,866 B (+447 B), 98 B over 32 KB -> 32.25 KB, the smallest step that fits (158 B left).
     // 2.3.0 R6 S1 + S5 (as core without search; trimmed first): 32,866 -> 33,070 B (+204 B), 46 B over 32.25 KB -> 32.5 KB, the smallest step that fits (210 B left).
-    limit: 32.5 * KB,
+    // 2.4.0 #142 (as core without search; owner decision 2026-12-13): 33,210 -> 33,354 B (+144 B), 74 B over 32.5 KB -> 32.75 KB, the smallest step that fits (182 B left).
+    // 2.4.0 #135 M135 (a filter's output an array of its own size, the index of every row held weakly; 681145e): 33,354 -> 33,397 B (+43 B), within the ratchet. #139 S139 (a pass of integer keys per string sort column; 16c4dc8): 33,397 -> 33,456 B (+59 B), within the ratchet. FIX1 (R1 F2: the five-character lookup made only for long texts): 33,456 -> 33,460 B (+4 B); 76 B left.
+    limit: 32.75 * KB,
   },
   {
     name: 'datakable/react: DataTable (default preset + <DataTable />)',
@@ -219,6 +228,8 @@ export default [
     // 2.3.0 R5 (as core without search; trimmed first): 36,429 -> 36,882 B (+453 B), 18 B over 36 KB -> 36.25 KB, the smallest step that fits (238 B left).
     // 2.3.0 R6 S1 + S5 (as core without search; trimmed first): 36,882 -> 37,085 B (+203 B), within the 36.25 KB above (35 B left).
     // 2.3.0 FIX10 #135 (`contains` ids made at once start at two bytes when the sample estimates more than 255 texts: the next keystroke 0.4 ms instead of 2.1 on Node 22; owner rule for a measured speed win, trimmed first: no trim reaches 36.25 KB, the largest, dropping the width test of the widening, saves 25 B and copies the ids once more mid-run): 37,113 -> 37,163 B (+50 B), 43 B over 36.25 KB -> 36.5 KB, the smallest step that fits (213 B left).
-    limit: 36.5 * KB,
+    // 2.4.0 #142 (as core without search; owner decision 2026-12-13): 37,232 -> 37,382 B (+150 B), 6 B over 36.5 KB -> 36.75 KB, the smallest step that fits (250 B left).
+    // 2.4.0 #135 M135 (a filter's output an array of its own size, the index of every row held weakly; 681145e): 37,382 -> 37,436 B (+54 B), within the ratchet. #139 S139 (a pass of integer keys per string sort column; 16c4dc8): 37,436 -> 37,487 B (+51 B), within the ratchet. FIX1 (R1 F2: the five-character lookup made only for long texts): 37,487 -> 37,486 B (-1 B); 146 B left.
+    limit: 36.75 * KB,
   },
 ]

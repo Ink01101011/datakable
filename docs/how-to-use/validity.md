@@ -126,7 +126,7 @@ dropped rows without `validity()`.
   `getCellIssues`.
 - [Column filters](column-filters.md) — the other `filter`-stage feature.
 - [Features](features.md) — the preset and pipeline order.
-- [`@datakable/core` schema validation](../../packages/core/README.md#schema-validation)
+- [`@datakable/core` schema validation](../packages/core.md#schema-validation)
 - [Validate rows with a schema](../examples/schema-validation.md) — a "show invalid" toggle in a
   recipe.
 - [Examples](../examples/README.md)

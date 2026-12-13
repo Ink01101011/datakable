@@ -1,15 +1,23 @@
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Ink01101011/datakable/main/docs/assets/hero-sort-memory-light.png">
-  <img alt="DataKable 2.3.0 against 2.2.0: a sort by name over 100,000 rows keeps 0.94 MB instead of 1.87 MB, and the first sort takes as long as before (248 against 251 ms)." src="https://raw.githubusercontent.com/Ink01101011/datakable/main/docs/assets/hero-sort-memory-dark.png" width="100%">
-</picture>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Ink01101011/datakable/main/docs/assets/logo-light.png">
+    <img src="https://raw.githubusercontent.com/Ink01101011/datakable/main/docs/assets/logo-dark.png" alt="DataKable logo: a table with a blue header and a tick on one row, next to the name DataKable" width="320">
+  </picture>
+</p>
 
 # @datakable/react
 
-**React bindings for DataKable: a type-safe `useDataTable` hook and `<DataTable />`, headless when you need it.**
+React bindings for DataKable: the `useDataTable` hook and `<DataTable />` over the `@datakable/core` table store.
+
+**A typo in a column name fails the build, and when a row is missing the table tells you which step removed it.**
 
 `useDataTable({ data, features })` runs the features you pass over your rows and re-renders on
-change. Column keys are dot-paths of your row type, so a typo is a compile error, and every problem
-is a `DK_*` diagnostic that says where, what the table did instead, and how to fix it.
+change; `<DataTable />` renders them, headless when you need it. Column keys are dot-paths of your
+row type, and every problem is a `DK_*` diagnostic that says where, what the table did instead,
+and how to fix it. This package installs **no** features unless you pass them: most apps want
+[`datakable/react`](https://github.com/Ink01101011/datakable/tree/main/packages/datakable), whose
+`useDataTable` also installs the default preset. The table store is
+[`@datakable/core`](https://github.com/Ink01101011/datakable/tree/main/packages/core).
 
 [![npm version](https://img.shields.io/npm/v/%40datakable%2Freact?color=cb3837&logo=npm)](https://www.npmjs.com/package/@datakable/react)
 [![npm downloads](https://img.shields.io/npm/dm/%40datakable%2Freact?color=cb3837)](https://www.npmjs.com/package/@datakable/react)
@@ -17,13 +25,9 @@ is a `DK_*` diagnostic that says where, what the table did instead, and how to f
 [![license: MIT](https://img.shields.io/npm/l/%40datakable%2Freact)](https://github.com/Ink01101011/datakable/blob/main/LICENSE)
 
 [Quick start](#quick-start) · [Docs](https://github.com/Ink01101011/datakable/blob/main/docs/README.md) · [Examples](https://github.com/Ink01101011/datakable/blob/main/docs/examples/README.md) ·
-[What's new in 2.3](https://github.com/Ink01101011/datakable/blob/main/docs/whats-new-in-2.3.md) · [Contributing](https://github.com/Ink01101011/datakable/blob/main/README.md#contributing)
+[Release notes](https://github.com/Ink01101011/datakable/releases) · [Contributing](https://github.com/Ink01101011/datakable/blob/main/README.md#contributing)
 
-This package holds the React bindings: the `useDataTable` hook and `<DataTable />` over the
-[`@datakable/core`](https://github.com/Ink01101011/datakable/tree/main/packages/core) table store.
-Most apps want [`datakable/react`](https://github.com/Ink01101011/datakable/tree/main/packages/datakable),
-whose `useDataTable` also installs the default feature preset; this package installs **no**
-features unless you pass them. The full notes behind each section below are in the
+The full notes behind each section below are in the
 [`@datakable/react` reference](https://github.com/Ink01101011/datakable/blob/main/docs/packages/react.md).
 
 ## See it work
@@ -148,7 +152,7 @@ What it renders, its states and styling:
 
 `useDataTable` and `<DataTable />` render on the server and start no async work there
 ([details](https://github.com/Ink01101011/datakable/blob/main/docs/packages/react.md#ssr)). Example:
-[`datakable` SSR](https://github.com/Ink01101011/datakable/tree/main/packages/datakable#ssr).
+[`datakable` SSR](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md#ssr).
 
 ## Nothing leaves your machine
 

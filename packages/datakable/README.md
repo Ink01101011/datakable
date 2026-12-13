@@ -1,15 +1,20 @@
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Ink01101011/datakable/main/docs/assets/hero-sort-memory-light.png">
-  <img alt="DataKable 2.3.0 against 2.2.0: a sort by name over 100,000 rows keeps 0.94 MB instead of 1.87 MB, and the first sort takes as long as before (248 against 251 ms)." src="https://raw.githubusercontent.com/Ink01101011/datakable/main/docs/assets/hero-sort-memory-dark.png" width="100%">
-</picture>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Ink01101011/datakable/main/docs/assets/logo-light.png">
+    <img src="https://raw.githubusercontent.com/Ink01101011/datakable/main/docs/assets/logo-dark.png" alt="DataKable logo: a table with a blue header and a tick on one row, next to the name DataKable" width="320">
+  </picture>
+</p>
 
 # datakable
 
-**Type-safe generic data table: zero-config by default, headless when you need it, with React on `datakable/react`.**
+A type-safe data table for React and plain TypeScript: the batteries-included entry of DataKable.
 
-`useDataTable({ data })` sorts, filters, searches and paginates, with columns derived from the
-data. Column keys are dot-paths of your row type, so a typo is a compile error, and every problem
-is a `DK_*` diagnostic that says where, what the table did instead, and how to fix it.
+**A typo in a column name fails the build, and when a row is missing the table tells you which step removed it.**
+
+`useDataTable({ data })` on `datakable/react` sorts, filters, searches and paginates, with columns
+derived from the data: zero-config by default, headless when you need it. `createTable` is the same
+table with the default preset and no React. Column keys are dot-paths of your row type, and every
+problem is a `DK_*` diagnostic that says where, what the table did instead, and how to fix it.
 
 [![npm version](https://img.shields.io/npm/v/datakable?color=cb3837&logo=npm)](https://www.npmjs.com/package/datakable)
 [![npm downloads](https://img.shields.io/npm/dm/datakable?color=cb3837)](https://www.npmjs.com/package/datakable)
@@ -17,11 +22,7 @@ is a `DK_*` diagnostic that says where, what the table did instead, and how to f
 [![license: MIT](https://img.shields.io/npm/l/datakable)](https://github.com/Ink01101011/datakable/blob/main/LICENSE)
 
 [Quick start](#quick-start) · [Docs](https://github.com/Ink01101011/datakable/blob/main/docs/README.md) · [Examples](https://github.com/Ink01101011/datakable/blob/main/docs/examples/README.md) ·
-[What's new in 2.3](https://github.com/Ink01101011/datakable/blob/main/docs/whats-new-in-2.3.md) · [Contributing](https://github.com/Ink01101011/datakable/blob/main/README.md#contributing)
-
-This is the batteries-included entry: `createTable` with the default preset, no React; React on
-`datakable/react`. The full notes behind each section below are in the
-[`datakable` reference](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md).
+[Release notes](https://github.com/Ink01101011/datakable/releases) · [Contributing](https://github.com/Ink01101011/datakable/blob/main/README.md#contributing)
 
 ## See it work
 
@@ -147,172 +148,17 @@ Version 2.0 moved `useDataTable`, `<DataTable />` and their types from `datakabl
 
 ## Reference
 
-### Controlled state
+Each topic has its example and full notes in the
+[`datakable` reference](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md):
 
-Own any state slice (for example to sync sorting with the URL); the table owns the rest.
-
-```tsx
-import { type SortingState, useDataTable } from 'datakable/react'
-import { useState } from 'react'
-
-type User = { id: number; name: string }
-
-export function Users({ users }: { users: User[] }) {
-  // Own one slice (e.g. to sync it with the URL); the store keeps the rest.
-  const [sorting, setSorting] = useState<SortingState<User>>({ by: [] })
-  const table = useDataTable({
-    data: users,
-    state: { sorting },
-    onStateChange: (updater) => {
-      const next = updater({ sorting })
-      if (next.sorting) setSorting(next.sorting)
-    },
-  })
-  return (
-    <button type="button" onClick={() => table.toggleSort('name')}>
-      Sort by name ({table.getSortDirection('name') || 'none'})
-    </button>
-  )
-}
-```
-
-### Without React
-
-`createTable` is the same table without React (example:
-[`@datakable/core` zero-config](https://github.com/Ink01101011/datakable/tree/main/packages/core#zero-config)).
-`datakable/core` re-exports `@datakable/core`, which installs no features unless you pass them.
-Loading, empty and error states:
-[status model](https://github.com/Ink01101011/datakable/tree/main/packages/core#status-model).
-
-### Diagnostics in production
-
-```ts
-// In production builds, diagnostics keep code, where, context and a docs URL, but not the text.
-// Import once in the app entry to keep the full problem / impact / fix text in production:
-import 'datakable/messages'
-```
-
-Redaction, `onDiagnostic` (e.g. Sentry), `strict` and `explain()`:
-[`@datakable/core` diagnostics](https://github.com/Ink01101011/datakable/tree/main/packages/core#diagnostics).
-
-### DataTable
-
-```tsx
-import { DataTable, type DataTableComponents, useDataTable } from 'datakable/react'
-
-type User = { id: number; name: string; age: number }
-
-// Zero-config: columns come from the data; sort headers (with aria-sort), a search input
-// (Enter commits, Esc clears), pagination, and Loading / Empty / Error states. Unstyled: style
-// the data-* hooks (data-status, data-initial-load, data-sort, data-invalid, …).
-export function AllUsers({ users }: { users: User[] }) {
-  return <DataTable data={users} rowKey="id" caption="Users" />
-}
-
-// Replace any part; the others stay built in.
-const components: DataTableComponents = {
-  Empty: ({ filtered }) => <p>{filtered ? 'No user matches.' : 'No users yet.'}</p>,
-  Loading: () => <p role="status">Loading users…</p>,
-}
-
-// Or render a table you set up yourself (features, controlled state, a fetcher, …).
-export function Oldest({ users }: { users: User[] }) {
-  const table = useDataTable({
-    data: users,
-    rowKey: 'id',
-    initialState: { sorting: { by: [{ id: 'age', desc: true }] } },
-  })
-  return <DataTable table={table} components={components} />
-}
-```
-
-What `<DataTable />` renders, its states and `datakable/styles.css`:
-[DataTable](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md#datatable).
-
-### SSR
-
-```tsx
-import {
-  DataTable,
-  type FetchParams,
-  type FetchResult,
-  pagination,
-  sorting,
-  withFetcher,
-} from 'datakable/react'
-
-type User = { id: number; name: string }
-
-async function fetchUsers({ sort, pageIndex, pageSize, signal }: FetchParams) {
-  const params = new URLSearchParams({
-    sort: (sort ?? []).map((s) => `${s.desc ? '-' : ''}${s.id}`).join(','),
-    page: String(pageIndex),
-    size: String(pageSize),
-  })
-  const res = await fetch(`/api/users?${params}`, { signal })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  return (await res.json()) as FetchResult<User> // { rows, rowCount }
-}
-
-// Read once, at creation: define features outside the component. `as const` keeps the tuple
-// type, so a `useDataTable` result would keep each feature's methods (here <DataTable /> needs none).
-const features = [
-  sorting({ mode: 'server' }),
-  pagination({ mode: 'server', pageSize: 20 }),
-] as const
-
-// Rendered on the server, then hydrated. `firstPage` / `rowCount` were fetched on the server
-// for the same initial state (e.g. parsed from the URL and passed as `initialState`).
-export function Users({ firstPage, rowCount }: { firstPage: User[]; rowCount: number }) {
-  return (
-    <DataTable
-      rowKey="id"
-      features={features}
-      fetcher={withFetcher(fetchUsers)}
-      // The server HTML shows these rows and hydration does not fetch them again. Without
-      // initialData nothing is fetched on the server: the HTML shows Loading (status 'pending',
-      // DK_SSR_ASYNC_DEFERRED) and the browser fetches right after hydrating.
-      initialData={firstPage}
-      rowCount={rowCount}
-    />
-  )
-}
-```
-
-Without React, `createDeferred` / `startTable` give your own bindings the same behaviour
-([what rendering on the server does](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md#ssr)):
-
-```ts
-import {
-  createDeferred,
-  createTable,
-  type FetchResult,
-  sorting,
-  startTable,
-  withFetcher,
-} from 'datakable'
-
-type User = { id: number; name: string }
-
-// For your own bindings (useDataTable does this for you): a table created inside
-// createDeferred starts no async work — no fetcher request, no searchFn call, no timer.
-const table = createDeferred(() =>
-  createTable({
-    rowKey: 'id',
-    features: [sorting({ mode: 'server' })],
-    fetcher: withFetcher(
-      async ({ signal }) =>
-        (await (await fetch('/api/users', { signal })).json()) as FetchResult<User>,
-    ),
-  }),
-)
-
-// On the server: render from the row model as it is (status 'pending', no rows yet).
-console.log(table.getRowModel().status) // 'pending'
-
-// In the browser, once the server HTML is hydrated: the deferred request starts.
-startTable(table)
-```
+| Topic | What it covers |
+| --- | --- |
+| [Controlled state](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md#controlled-state) | own a state slice (e.g. sorting synced with the URL); the table owns the rest |
+| [DataTable](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md#datatable) | zero-config `<DataTable />`, replacing its parts, its states and `datakable/styles.css` |
+| [SSR](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md#ssr) | rendering on the server with `initialData`, and `createDeferred` / `startTable` without React |
+| [Diagnostics in production](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md#diagnostics-in-production) | `import 'datakable/messages'` keeps the full text; redaction, `onDiagnostic`, `strict` |
+| [Without React](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md#without-react) | `createTable`, and `datakable/core`, which installs no features unless you pass them |
+| [Loading, empty and error states](https://github.com/Ink01101011/datakable/blob/main/docs/packages/datakable.md#loading-empty-and-error-states) | `status` and `isInitialLoad` |
 
 ### Entry points
 
@@ -337,9 +183,9 @@ styled component kit, and not a data-fetching library (server mode calls your `f
 
 ## Under the hood
 
-> The public API is stable and follows semantic versioning. New in 2.3: faster search keystrokes
-> and less memory for string sorts and `contains` filters, with no API change
-> ([what's new in 2.3](https://github.com/Ink01101011/datakable/blob/main/docs/whats-new-in-2.3.md)).
+> The public API is stable and follows semantic versioning. What each release changed, with its
+> numbers: the [release notes](https://github.com/Ink01101011/datakable/releases) and
+> [what's new in 2.4](https://github.com/Ink01101011/datakable/blob/main/docs/whats-new-in-2.4.md) ([2.3](https://github.com/Ink01101011/datakable/blob/main/docs/whats-new-in-2.3.md)).
 
 [What you can rely on](https://github.com/Ink01101011/datakable/blob/main/docs/README.md#what-you-can-rely-on)
 (budgets, exact results, compiled docs) and

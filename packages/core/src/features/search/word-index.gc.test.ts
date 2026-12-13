@@ -8,7 +8,8 @@ import { ENGINE_BYTES, keptBytes, wordIndexBytes } from './search-index'
 // from ex-search 2.2, the dictionary a key whose texts repeat keeps instead (`keptBytes`). This
 // checks that count against the memory an engine really retains once its first search ran, for
 // short and long cells, unusual whitespace and repeating values. Runs in the `core-memory` project
-// (--expose-gc).
+// (--expose-gc). X230 (ex-search 2.3.0): a kept engine is made with `immutableData` (its
+// dictionaries are `fixed`), so every shape is measured that way, and without it as before.
 
 type Mem = { heapUsed: number; arrayBuffers: number }
 const { process, gc } = globalThis as unknown as {
@@ -29,7 +30,7 @@ const used = () => {
   return m.heapUsed + m.arrayBuffers
 }
 
-/** ex-search 2.2.0's word index bytes for one cell (`buildWordIndex`, as in 2.1.1), exactly. */
+/** ex-search's word index bytes for one cell (`buildWordIndex`, 2.1.1 to 2.3.0), exactly. */
 function layoutBytes(v: string): number {
   const space = (c: number) => /\s/.test(String.fromCharCode(c))
   const varint = (x: number) => (x < 128 ? 1 : x < 16_384 ? 2 : 3)
@@ -110,7 +111,10 @@ const SHAPES: Record<string, [(i: number) => string, (i: number) => string]> = {
 const fresh = (v: string) => JSON.parse(JSON.stringify(v)) as string
 
 describe('kept engine bytes: the estimate against retained memory (R F1, #136)', () => {
-  for (const [name, [c0, c1]] of Object.entries(SHAPES)) {
+  for (const [name, c0, c1, immutableData] of Object.entries(SHAPES).flatMap(([name, [c0, c1]]) => [
+    [name, c0, c1, false] as const,
+    [`${name}, immutableData`, c0, c1, true] as const,
+  ])) {
     it(name, () => {
       const keys = [
         { name: 'c0' as const, weight: 1 },
@@ -140,7 +144,9 @@ describe('kept engine bytes: the estimate against retained memory (R F1, #136)',
         }
       }
       const make = (e: number) =>
-        new ExSearch<I>({ keys, fuzzyMode: 'word', caseSensitive: true }).setData(items(e))
+        new ExSearch<I>({ keys, fuzzyMode: 'word', caseSensitive: true, immutableData }).setData(
+          items(e),
+        )
       // Warm-up on another engine over the same texts, alive through both readings (a dead index
       // is not always released before the first): compiled code, inline caches and flattened
       // strings are not the index.

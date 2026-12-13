@@ -1,7 +1,7 @@
 // @vitest-environment node
 import type { RowModel } from '@datakable/core'
 import { describe, expect, it } from 'vitest'
-import { view } from './readme-examples/status'
+import { view } from './docs-examples/packages/core/6-status-view'
 
 /**
  * README examples compile (T40, §12): every ```ts / ```tsx block in the READMEs is one file of
@@ -60,6 +60,7 @@ describe('README examples', () => {
   })
 })
 
+// The status example moved from the core README to docs/packages/core.md (#144); its rule stays.
 describe('README status example (R10)', () => {
   const model = (status: RowModel<unknown>['status'], isInitialLoad: boolean, rows = 0) =>
     ({ status, isInitialLoad, rows: Array.from({ length: rows }) }) as unknown as RowModel<unknown>

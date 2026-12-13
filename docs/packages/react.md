@@ -43,9 +43,9 @@ and the same object otherwise, so it works as a `useMemo` dependency.
   render. Structural comparison is not used, because a changed `format` or `accessor` would then
   go stale silently.
 - Controlled slices: pass `state` and `onStateChange` (example in
-  [`datakable`](../../packages/datakable/README.md#controlled-state)).
+  [`datakable`](datakable.md#controlled-state)).
 - Status-driven UI: render from `table.rowModel.status` and `isInitialLoad` (the
-  [status model](../../packages/core/README.md#status-model)).
+  [status model](core.md#status-model)).
 
 ## DataTable
 
@@ -68,7 +68,7 @@ features filter, search and sort the HTML), and no async work starts. The fetche
 and a `searchFn` for an initial query run after hydration (`status: 'pending'` until then, shown
 as Loading by `<DataTable />`), unless `initialData` holds their result, in which case hydration
 does not fetch again. A table that changed before the hydration commit reports
-`DK_HYDRATION_MISMATCH`. Example: [`datakable` SSR](../../packages/datakable/README.md#ssr).
+`DK_HYDRATION_MISMATCH`. Example: [`datakable` SSR](datakable.md#ssr).
 
 ## See also
 

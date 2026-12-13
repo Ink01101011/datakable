@@ -92,7 +92,7 @@ export function ProductSearch({ products }: { products: Product[] }) {
 ## See also
 
 - [Features](../../packages/core/README.md#features) — the `search()` options.
-- [Status model](../../packages/core/README.md#status-model) — `pending` and `searching`.
+- [Status model](../packages/core.md#status-model) — `pending` and `searching`.
 - [Your own matching: `searchFn`](../how-to-use/search.md#your-own-matching-searchfn) and [server
   mode](../how-to-use/server-mode.md) — the guides.
 - [Search finds nothing, or is slow](../how-to-fix/search-finds-nothing-or-is-slow.md) —
