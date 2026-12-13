@@ -33,11 +33,11 @@ next to them by `pnpm size`, not enforced; the entries with features are above t
 | Entry | Size | Limit (CI) | Spec target |
 | --- | --- | --- | --- |
 | `@datakable/core` `createTable` | 14.86 KB | 15 KB | ≤ 15 KB |
-| `@datakable/core` `createTable` + `columnFilters` + `sorting` + `pagination` | 26.33 KB | 26.5 KB | ≤ 24 KB |
-| `@datakable/core` the same + `search` | 30.65 KB | 30.75 KB | none |
-| `datakable` `createTable`, default preset | 30.93 KB | 31 KB | ≤ 27 KB |
-| `datakable/react` `useDataTable`, default preset + hook | 32.61 KB | 32.75 KB | ≤ 28.5 KB |
-| `datakable/react` `<DataTable />`, default preset + component | 36.56 KB | 36.75 KB | ≤ 32.5 KB |
+| `@datakable/core` `createTable` + `columnFilters` + `sorting` + `pagination` | 26.38 KB | 26.5 KB | ≤ 24 KB |
+| `@datakable/core` the same + `search` | 30.70 KB | 30.75 KB | none |
+| `datakable` `createTable`, default preset | 30.99 KB | 31 KB | ≤ 27 KB |
+| `datakable/react` `useDataTable`, default preset + hook | 32.68 KB | 32.75 KB | ≤ 28.5 KB |
+| `datakable/react` `<DataTable />`, default preset + component | 36.61 KB | 36.75 KB | ≤ 32.5 KB |
 
 The 5 MB promise covers exactly the combinations of this table, each held by a scenario of
 `budgets/memory.budget.test.ts` that fails CI above 5 MB; a sort by a string column of many
@@ -102,13 +102,14 @@ broad keystrokes, 4.81 MB instead of 3.97 MB in the same measurement outside the
 A sort by a string column of many distinct values together with a `contains` filter, with or
 without a second string sort column (spec §9.3, owner decision 2026-12-13). These two
 combinations are budget scenarios that are measured but not enforced (skipped), over the
-zero-config 10-column table, 100k rows, data internalized first, read like the table above (5
-runs of the file, Node 22):
+zero-config 10-column table, 100k rows, data internalized first, read like the table above
+(Node 22, made live in a scratch copy: 3 runs of the whole file, where (d) reads 5.08 MB and (f)
+4.99 MB each time, and 3 runs of the #135 scenarios (d) to (g) alone):
 
 | Combination (100k rows) | Measured |
 | --- | --- |
-| Range and `contains` filters + sort by a string column of 100k distinct values + two keystrokes | 4.96 to 5.00 MB |
-| Range and `contains` filters + a sort by two string columns + a one-word query | 5.08 MB |
+| Range and `contains` filters + sort by a string column of 100k distinct values + two keystrokes | 4.98 to 5.01 MB |
+| Range and `contains` filters + a sort by two string columns + a one-word query | 5.08 to 5.14 MB |
 
 The first reads at or under 5 MB but with no margin for a budget, so it is not enforced either.
 What such a table keeps is no copy that is cheap to rebuild: of the sort, one pointer per row to
@@ -163,7 +164,23 @@ What changed in 2.4.0:
   row). Tables of the same data array still share it while one of them shows every row. The
   26 enforced scenarios then read 1.89 to 4.67 MB (1.93 to 4.74 MB before), read in the
   scenario's own task; read one task later, as the table above is, the 27 now enforced read
-  1.51 to 4.60 MB. No
+  1.51 to 4.60 MB. That index costs a `contains` keystroke when a garbage collection has
+  taken it since the keystroke before: the keystroke builds it again first (one write per row,
+  0.6 to 0.75 ms over 100k rows in a build that timed it). Over 100k rows of three statuses
+  with a text of its own in each of the last 3,000 rows the second keystroke takes 2.05 ms against 1.51 ms in 2.3.0 (3.39 ms in 2.2.0), and
+  over 50 texts of 218 or 18 characters whose rows share one string per text 2.25 and 2.26 ms
+  against 1.59 and 1.57 ms (13.80 and 5.18 ms): of that, about 0.4 ms (0.37 to 0.46) is the
+  index built again (in another run of 21 processes, 2.11, 2.26 and 2.32 ms against 1.69, 1.89
+  and 1.86 ms for the same build with the index held as in 2.3.0), and on the shared texts 0.2 to 0.3 ms comes with #142's lookup (below). Where
+  no collection falls between the two keystrokes, as over six cities shared or built per row,
+  no difference is measurable (1.69 and 1.65 ms against 1.57 and 1.56 ms, ranges overlapping).
+  Copying the rows a filter lets through into an array of their own size costs nothing
+  measurable there (a build without the copy read the same, in a run at load average 7.5 to
+  12.8). (Node 22, medians of 21 fresh processes run in turn for each build, one
+  keystroke 5 ms after the other, load average 3.9 to 5.7: `node scripts/perf/compare.mjs
+  scripts/perf/contains-keystroke.mjs 21 v230=<a directory with datakable@2.3.0 installed>
+  head=packages/datakable -- e3000 5`, with `j50`, `j50k`, `c6`, `d6`; the share of each
+  change from builds of 2.4.0 with that change reverted.) No other
   interaction is slower: at 100k rows a sort by a string column of distinct values (longest
   task 11.8 ms against 11.7 ms before), adding a second string column to it (18.9 against
   18.8 ms), a re-sort after a new data array (23.6 against 24.4 ms), a one-word keystroke with
@@ -192,7 +209,10 @@ What changed in 2.4.0:
   multi-column sort paid for telling them apart, on Node 22 as on Node 26. Without that first
   sort 2.3.0 read 80.5 ms and 2.2.0 81.3 ms (31.4 ms now). A sort by a number column and a
   string column still compares; ranks reach the number comparator again, as in 2.2.0: 99.2 ms
-  (128.9 ms in 2.3.0, 98.5 ms in 2.2.0).
+  (128.9 ms in 2.3.0, 98.5 ms in 2.2.0). On Node 26 that sort takes 97.5 ms against 95.1 ms in
+  2.2.0 and 124.9 ms in 2.3.0, ranges overlapping with 2.2.0's (93.4 to 99.9 against 88.8 to
+  109.4 ms; 21 processes, load average 4.3 to 5.0; on Node 22 in the same session 102.3 against
+  111.2 ms).
 
   The longest slice of a re-sort after a new data array (3 rows edited, the sort by name on) is
   unchanged at 21.5 ms (21.3 ms in 2.3.0; 2.2.0 did it in one task of 102.4 ms). When the array
@@ -228,8 +248,10 @@ What changed in 2.3.0:
   again (V8 drops the loop compiled within the first keystroke when a path is first taken late
   in that run, or when a full collection falls between the two keystrokes): over 100k rows of
   three statuses with a text of its own in each of the last 280 or 3,000 rows, the second
-  keystroke takes about 1.6 ms and the third 0.3 ms (2.2.0: 3.3 to 3.4 ms each; Node 22,
-  medians of 21 processes, 2.4.0; tracked in #143). Without, each row keeps its folded string
+  keystroke takes 1.68 and 2.05 ms in 2.4.0 (1.64 and 1.51 ms in 2.3.0; the 3,000-row one pays
+  the index of every row built again, see 2.4.0 above) and the third 0.29 and 0.32 ms (2.2.0:
+  3.4 to 3.6 ms each; Node 22, medians of 21 processes, one keystroke 5 ms after the other;
+  tracked in #143). Without, each row keeps its folded string
   (8 bytes per row and the strings), as every column did in 2.2.0.
 - A column of few texts (at most 64 among 1,024 cells read at pseudo-random rows) gets its ids
   within its first keystroke: over 100k rows of six cities that keystroke takes 4.3 ms
@@ -244,8 +266,13 @@ What changed in 2.3.0:
   JSON (27.6 ms; 38.1 ms), the next 0.3 to 0.4 ms (3.3 to 14.7 ms in 2.2.0); six values built
   per row 8.2 ms (11.2 ms; 7.9 ms). Where the rows of a text share one string of 18 or 218
   characters, the first keystroke takes 0.7 to 0.8 ms longer than in 2.3.0 (7.5 ms against 6.7
-  ms; 2.2.0: 13.8 and 27.3 ms) and the next 0.2 ms longer (1.9 ms against 1.6 ms). (Node 22,
-  medians of 31 processes, one keystroke 5 ms after the other, 2.4.0.) If the
+  ms; 2.2.0: 13.8 and 27.3 ms). (Node 22, medians of 31 processes, one keystroke 5 ms after the
+  other, 2.4.0.) The next keystroke there takes 0.65 to 0.7 ms longer than in 2.3.0: 2.25 and
+  2.26 ms against 1.59 and 1.57 ms (2.2.0: 13.80 and 5.18 ms; 21 processes): about 0.4 ms is the
+  index of every row built again (#135, see 2.4.0 above), and 0.2 to 0.3 ms comes with the
+  lookup by five characters, although that keystroke looks no text up (every row has its id;
+  where the time goes was not found). Over six cities shared by the rows no difference is
+  measurable. If the
   1,024 cells show few texts in a column that holds many, the keystroke finds out before it filters: it looks at 2,048 rows of its run, in
   32 blocks of 64 rows spread over it, and with more than 512 distinct texts among them (one
   row in four) the column gives its ids up, answers from a folded string per row and leaves the

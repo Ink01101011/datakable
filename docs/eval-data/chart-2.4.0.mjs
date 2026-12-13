@@ -6,10 +6,10 @@
 //     @datakable/react 2.2.0 installed> v230=<the same with 2.3.0> head=packages/datakable \
 //     -- 500000 6 mixed
 // (head: feat/release-2.4.0 at b0797f9, built; 21 fresh processes per version, run in turn; the
-// load average of each process start is in the file). The chart is then drawn by the
-// readme-showcase skill's build_chart.py and quantized (format the spec first:
-// `npx biome format --write docs/assets/sort-two-columns-2.4.json`):
-//   python3 build_chart.py docs/assets/sort-two-columns-2.4.json \
+// load average of each process start is in the file). The chart is then drawn by
+// docs/assets/build_chart.py (a copy of the readme-showcase skill's) and quantized (format the
+// spec first: `npx biome format --write docs/assets/sort-two-columns-2.4.json`):
+//   python3 docs/assets/build_chart.py docs/assets/sort-two-columns-2.4.json \
 //     docs/assets/sort-two-columns-2.4 --root .
 //   python3 docs/assets/quantize_png.py docs/assets/sort-two-columns-2.4.png \
 //     docs/assets/sort-two-columns-2.4-light.png

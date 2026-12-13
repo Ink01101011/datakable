@@ -19,28 +19,30 @@ Each point is checked by a test, a budget or a script in the repository.
 - **At most 5 MB of table state at 100,000 rows.** CI fails when a memory scenario (filters,
   sorts, searches, zero-config tables) keeps more than 5 MB beyond the data:
   [`budgets/memory.budget.test.ts`](../budgets/memory.budget.test.ts), 27 scenarios, the largest
-  reading 4.60 MB (taken one task after the scenario's last step). The promise covers exactly
+  reading 4.61 MB in 4 runs of `pnpm check:budgets` on 2.4.0 (taken one task after the scenario's last
+  step). The promise covers exactly
   those combinations; a sort by a string column of many distinct values together with a
-  `contains` filter is outside it (5.08 MB with a second string sort column). The scenarios,
+  `contains` filter is outside it (5.08 to 5.14 MB with a second string sort column). The scenarios,
   their readings and what is outside the promise are listed in
   [Performance](how-to-use/performance.md#budgets).
 - **No task over 50 ms.** Building the search index and sorting strings at 100k rows run in
   slices: the release gate (`pnpm check:budgets`) fails a longest task over 50 ms, and a type,
   sort or page response at 10k rows of 100 ms or more, under a 4x CPU throttle
   ([`budgets/interaction.budget.test.ts`](../budgets/interaction.budget.test.ts); shared CI runners
-  print these timings instead of failing on them). In 22 runs of the 2.3.0 release gate on
-  Node 22 the longest task read at most 49 ms (median of 5 processes): 31 to 34 ms sorting
-  100k rows by name, 42 to 49 ms for the first query over 100k cells of 300 words.
+  print these timings instead of failing on them). In 4 runs of `pnpm check:budgets` on 2.4.0, on
+  Node 22 (load average 2.8 to 5.6) the longest task read at most 45.9 ms (median of 5
+  processes): 29.0 to 29.9 ms sorting 100k rows by name, 43.3 to 45.9 ms for the first query
+  over 100k cells of 300 words.
 - **A bundle size that cannot creep.** Each entry point has a gzip size limit that CI enforces
   ([`scripts/size-limits.mjs`](../scripts/size-limits.mjs)); raising one needs a stated reason. In
-  2.3.0, without React and the dependencies: 14.81 KB for `createTable` from `@datakable/core`,
-  36.29 KB for `<DataTable />` with every feature
+  2.4.0, without React and the dependencies: 14.86 KB for `createTable` from `@datakable/core`,
+  36.61 KB for `<DataTable />` with every feature
   ([all entries](how-to-use/performance.md#budgets)).
 - **Exact results.** What the table caches between keystrokes and data versions (search scores
   and words, collation ranks, `contains` folds) is tested against a table computed from scratch,
-  over randomised sequences of edits. The search engine upgrade is tested against results
+  over randomised sequences of edits (`pnpm test`: 2,966 tests in 184 files on 2.4.0). The search engine upgrade is tested against results
   recorded with the previous version
-  ([`ex-search-2.2.test.ts`](../packages/core/src/features/search/ex-search-2.2.test.ts)).
+  ([`ex-search-2.3.test.ts`](../packages/core/src/features/search/ex-search-2.3.test.ts)).
 - **Typed, documented diagnostics.** Every `DK_*` code has a section in the
   [diagnostics reference](how-to-fix/errors.md) with a real example, and a test fails when
   one is missing. Type errors are checked by type tests (`*.test-d.ts`).

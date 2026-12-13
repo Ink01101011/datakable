@@ -449,8 +449,9 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
     // (d) and (f) are OUTSIDE the 5 MB promise (owner decision 2026-12-13, spec §9.3): a sort by
     // a string column of many distinct values together with a `contains` filter. They stay
     // measured, not enforced (made live in a scratch copy): in 5 runs of this file, Node 22,
-    // (d) 5.08 MB every run, (f) 4.96 to 5.00 MB. (f) reads at or under 5 MB but with no margin,
-    // so it stays skipped too. 2.2.0, warm, outside the harness: (d) 10.69, (f) 10.21 MB.
+    // (d) 5.08 MB every run, (f) 4.96 to 5.00 MB; FIX1, 3 runs of this file: (d) 5.08, (f) 4.99 MB
+    // each run, and 3 runs of (d) to (g) alone: (d) 5.13 to 5.14, (f) 4.98 to 5.01 MB. (f) reads at
+    // or under 5 MB but with no margin, so it stays skipped too. 2.2.0, warm, outside the harness: (d) 10.69, (f) 10.21 MB.
     // What they keep is no copy that is cheap to rebuild: of a string sort by `name` (100k
     // distinct) the column's values (0.76 MB, kept by the column cache and read by the next data
     // version's ranks) and its ranks (0.38 MB, 4 bytes per row above 65,535 distinct strings); of

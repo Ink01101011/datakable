@@ -202,7 +202,8 @@ table (in React, change the component's `key`). `features` cannot be passed to `
 all.
 
 Mutating the array you passed (`users.push(…)`) is not a change the table can see; development
-builds report it as [`DK_DATA_MUTATED`](../how-to-fix/errors.md#dk_data_mutated).
+builds report it as [`DK_DATA_MUTATED`](../how-to-fix/errors.md#dk_data_mutated) when the length
+or one of 16 sampled rows changed, so a row changed in place may go unreported.
 
 ## When something goes wrong
 
@@ -298,7 +299,8 @@ throws ([`DK_INVALID_OPTION`](../how-to-fix/errors.md#dk_invalid_option)) naming
 ## Pitfalls
 
 - **Mutating `data` in place** — the same array reference means "no change". Pass a new array;
-  development builds report [`DK_DATA_MUTATED`](../how-to-fix/errors.md#dk_data_mutated).
+  development builds report [`DK_DATA_MUTATED`](../how-to-fix/errors.md#dk_data_mutated) when
+  they see it (they compare the length and 16 sampled rows).
 - **Changing a read-once option** with `setOptions` (or a new prop in React) is ignored and
   reported as [`DK_OPTION_NO_EFFECT`](../how-to-fix/errors.md#dk_option_no_effect). Create a new table
   instead.
