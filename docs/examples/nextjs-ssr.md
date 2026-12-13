@@ -123,11 +123,11 @@ async function Users(props: Props) {
   features and the fetcher are functions, though, which cannot be passed from a server component;
   keep them in a client file as here.
 - **Without React:** `createDeferred` / `startTable` give your own bindings the same deferral
-  ([SSR](../../packages/datakable/README.md#ssr)).
+  ([SSR](../packages/datakable.md#ssr)).
 
 ## See also
 
-- [SSR](../../packages/datakable/README.md#ssr) in `datakable` and in
+- [SSR](../packages/datakable.md#ssr) in `datakable` and in
   [`@datakable/react`](../../packages/react/README.md#ssr).
 - [How to fix](../how-to-fix/README.md) — `DK_SSR_ASYNC_DEFERRED`, [`DK_HYDRATION_MISMATCH`](../how-to-fix/errors.md#dk_hydration_mismatch).
 - [Server rendering (SSR)](../how-to-use/ssr.md) — the guide.

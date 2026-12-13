@@ -1,15 +1,20 @@
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-sort-memory-light.png">
-  <img alt="DataKable 2.3.0 against 2.2.0: a sort by name over 100,000 rows keeps 0.94 MB instead of 1.87 MB, and the first sort takes as long as before (248 against 251 ms)." src="docs/assets/hero-sort-memory-dark.png" width="100%">
-</picture>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.png">
+    <img src="docs/assets/logo-dark.png" alt="DataKable logo: a table with a blue header and a tick on one row, next to the name DataKable" width="320">
+  </picture>
+</p>
 
 # DataKable
 
-**Type-safe generic data table for React: zero-config by default, headless when you need it.**
+A type-safe data table for React and plain TypeScript.
+
+**A typo in a column name fails the build, and when a row is missing the table tells you which step removed it.**
 
 `useDataTable({ data })` sorts, filters, searches and paginates, with columns derived from the
-data. Column keys are dot-paths of your row type, so a typo is a compile error, and every problem
-is a `DK_*` diagnostic that says where, what the table did instead, and how to fix it.
+data: zero-config by default, headless when you need it. Column keys are dot-paths of your row
+type, and every problem is a `DK_*` diagnostic that says where, what the table did instead, and
+how to fix it.
 
 [![npm version](https://img.shields.io/npm/v/datakable?color=cb3837&logo=npm)](https://www.npmjs.com/package/datakable)
 [![npm downloads](https://img.shields.io/npm/dm/datakable?color=cb3837)](https://www.npmjs.com/package/datakable)
@@ -18,7 +23,7 @@ is a `DK_*` diagnostic that says where, what the table did instead, and how to f
 [![GitHub stars](https://img.shields.io/github/stars/Ink01101011/datakable?style=social)](https://github.com/Ink01101011/datakable)
 
 [Quick start](#quick-start) · [Docs](docs/README.md) · [Examples](docs/examples/README.md) ·
-[What's new in 2.3](docs/whats-new-in-2.3.md) · [Contributing](#contributing)
+[Release notes](https://github.com/Ink01101011/datakable/releases) · [Contributing](#contributing)
 
 ## See it work
 
@@ -45,6 +50,16 @@ row 2 · data index 1 · run 2
   fix             setColumnFilter('city', undefined) or resetColumnFilters()
 ```
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/how-it-works-light.png">
+    <img src="docs/assets/how-it-works-dark.png" alt="How DataKable works: four rows (Mali, Anan, Ploy, Niran) go through the pipeline of filters, validity, search, sorting and pagination, and Niran, Mali and Ploy come out. Anan leaves at the filters step. A DK_DUPLICATE_ROW_KEY diagnostic reports the two rows that share id 3, and explainRow(2) names the step that removed Anan." width="100%">
+  </picture>
+</p>
+
+The diagram shows this same run: four rows go in, the `filters` step removes Anan, three rows come
+out sorted by age, the diagnostic reports the two rows that share `id: 3`, and `explainRow(2)`
+names the step that removed Anan.
 
 ## Quick start
 
@@ -53,65 +68,31 @@ npm install datakable react
 ```
 
 ```tsx
-import { useDataTable } from 'datakable/react'
+import { DataTable } from 'datakable/react'
 
 type User = { id: number; name: string; age: number; city: string }
 
+// Zero-config: columns come from the data; sort headers, a search input, pagination and
+// Loading / Empty / Error states are on. Unstyled: style its data-* hooks, or import
+// 'datakable/styles.css'.
 export function Users({ users }: { users: User[] }) {
-  // Zero-config: columns come from the data; sorting, filters, search and pagination are on.
-  const table = useDataTable({ data: users, rowKey: 'id' })
-  const { rows, filteredCount, status, isInitialLoad } = table.rowModel
-
-  if (status === 'error' && isInitialLoad) return <p>Could not load users.</p>
-  return (
-    <section data-status={status}>
-      <input
-        value={table.state.search.input}
-        onChange={(e) => void table.setSearch(e.target.value)}
-        placeholder="Search"
-      />
-      <table>
-        <thead>
-          <tr>
-            <th aria-sort={table.getSortDirection('name') === 'desc' ? 'descending' : 'none'}>
-              <button type="button" onClick={() => table.toggleSort('name')}>
-                Name
-              </button>
-            </th>
-            <th>Age</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.key}>
-              <td>{row.original.name}</td>
-              <td>{row.original.age}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p>{filteredCount} users</p>
-      <button type="button" disabled={!table.canPrevPage()} onClick={table.prevPage}>
-        Previous
-      </button>
-      <button type="button" disabled={!table.canNextPage()} onClick={table.nextPage}>
-        Next
-      </button>
-    </section>
-  )
+  return <DataTable data={users} rowKey="id" caption="Users" />
 }
 ```
 
-The default preset is `columnFilters`, `validity`, `search`, `sorting` and `pagination`. Pass
-`features` to choose your own; see [`@datakable/core`](packages/core/README.md) for columns,
-schema validation, server mode, the status model, diagnostics and `explain()`.
+The same table, headless: `useDataTable({ data })` returns the rows and the methods, typed
+against the row type, so `toggleSort('nmae')` does not compile
+([the full component](packages/datakable/README.md#quick-start)). The default preset is
+`columnFilters`, `validity`, `search`, `sorting` and `pagination`. Pass `features` to choose your
+own; see [`@datakable/core`](packages/core/README.md) for columns, schema validation, server mode,
+the status model, diagnostics and `explain()`.
 
 <details>
 <summary>Requirements</summary>
 
 Requires React `>=18`; the types need TypeScript `>=5.4`; in Node.js (SSR, tests), Node `>=18.18`.
 Without React, `npm install datakable` and use `createTable`
-([`datakable`](packages/datakable/README.md#without-react)).
+([`datakable` without React](docs/packages/datakable.md#without-react)).
 
 </details>
 
@@ -188,17 +169,25 @@ three packages and of their runtime dependencies for `fetch`, `XMLHttpRequest`, 
 
 ## Under the hood
 
-- The public API has been stable since 1.0 and follows semantic versioning. New in 2.3: faster
-  search keystrokes and less memory for string sorts and `contains` filters, with no API change
-  ([what's new in 2.3](docs/whats-new-in-2.3.md)).
+- The public API has been stable since 1.0 and follows semantic versioning. What each release
+  changed, with its numbers, is in the
+  [release notes](https://github.com/Ink01101011/datakable/releases) and in `docs/whats-new-in-*.md`
+  ([2.4](docs/whats-new-in-2.4.md), [2.3](docs/whats-new-in-2.3.md)).
 - [What you can rely on](docs/README.md#what-you-can-rely-on): the memory, task-length and
   bundle-size budgets, exact results and compiled docs, each checked by a test, a budget or a
   script.
 - [Performance](docs/how-to-use/performance.md): every budget scenario and its reading, and how
   the table meets them.
-- The hero image is built by [`scripts/readme-hero.mjs`](scripts/readme-hero.mjs) from
-  [`docs/eval-data/2.3.0-node22.jsonl`](docs/eval-data/2.3.0-node22.jsonl), measured with
+- Measured in 2.3.0 against 2.2.0 on Node 22: a sort by name over 100,000 rows keeps 0.94 MB
+  instead of 1.87 MB, and the first sort takes as long as before (248 against 251 ms). The
+  [chart](docs/assets/hero-sort-memory-dark.png) is built by
+  [`scripts/readme-hero.mjs`](scripts/readme-hero.mjs) from
+  [`docs/eval-data/2.3.0-node22.jsonl`](docs/eval-data/2.3.0-node22.jsonl), written by
+  [`run-sort-name-probe.mjs`](docs/eval-data/run-sort-name-probe.mjs) from the runs of
   [`sort-name-probe.mjs`](docs/eval-data/sort-name-probe.mjs).
+- The logo and the diagram above are drawn by
+  [`docs/assets/build_images.py`](docs/assets/build_images.py); a test checks the diagram's rows
+  and the See it work output against a run of `see-it-work.mjs`.
 - The design is in the [design spec](docs/superpowers/specs/2026-10-12-core-api-design.md).
 
 ## Docs
@@ -209,21 +198,12 @@ three packages and of their runtime dependencies for `fetch`, `XMLHttpRequest`, 
 | [How to use](docs/how-to-use/README.md) | one part of the API per page |
 | [Examples](docs/examples/README.md) | complete recipes, each compiled and run by a test |
 | [How to fix](docs/how-to-fix/README.md) | troubleshooting by symptom, `DK_*` code and type error |
-| [What's new in 2.3](docs/whats-new-in-2.3.md) | this release, with its numbers |
+| [What's new in 2.4](docs/whats-new-in-2.4.md) | what 2.4 changed, with its numbers ([2.3](docs/whats-new-in-2.3.md)) |
 
 ## Contributing
 
-Requires Node `>=22.12` and pnpm 10 (`corepack enable`). The commands, conventions and the
-release steps are in [Contributing](docs/contributing.md).
-
-Developing and testing the repo needs Node 22 (`.nvmrc`; vitest needs >= 22.12), while the
-published packages support `engines.node` >= 18.18. The gate runs locally, not on GitHub:
-`pnpm ci:local` runs every check of CI's ubuntu jobs (install, lint, build, typecheck, test,
-check:pkg, check:budgets) plus `check:catalog` and `audit`, then checks that floor by loading the
-packed tarballs on Node 18: the one mise installs (18.20.8 here), or set `DATAKABLE_FLOOR_NODE` to
-an 18.18 binary to test the exact floor. CI's Windows job is not covered. It refuses a Node other
-than the one in `.nvmrc`: budgets differ between V8 versions. The CI workflow is kept, started by
-hand only (Actions → CI → Run workflow).
+Requires Node `>=22.12` and pnpm 10 (`corepack enable`). The commands, conventions, the local gate
+(`pnpm ci:local`) and the release steps are in [Contributing](docs/contributing.md).
 
 ## License
 

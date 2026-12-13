@@ -83,25 +83,17 @@ function ranksOf(values: readonly unknown[]): Uint8Array {
 
 /**
  * The default comparator of one sort entry over row indices. Missing values are last whatever
- * `desc` says; everything else is negated for `desc`. A `Float64Array` (all-number column) takes
- * the numeric fast path; `ranked`: collation ranks read as one (sorting.ts), 0 missing.
+ * `desc` says; everything else is negated for `desc`. A `Float64Array` takes the numeric fast
+ * path: an all-number column, or collation ranks copied into one with NaN for a missing value
+ * (sorting.ts). One comparator for both (#139): a sort by a number column and a string column
+ * calls one function, not two that the engine must tell apart at each call.
  */
 export function defaultIndexComparator(
   values: ColumnValues,
   desc: boolean,
   collator: Intl.Collator,
-  ranked = false,
 ): IndexComparator {
   const sign = desc ? -1 : 1
-  if (ranked) {
-    const v = values as Float64Array
-    return (a, b) => {
-      const x = v[a] as number
-      const y = v[b] as number
-      if (!x || !y) return x === y ? 0 : x ? -1 : 1
-      return x < y ? -sign : x > y ? sign : 0
-    }
-  }
   if (values instanceof Float64Array) {
     return (a, b) => {
       const x = values[a] as number

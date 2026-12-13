@@ -9,10 +9,11 @@ import * as strategy from './strategy'
 // re-sort over cached ranks, ran up to a third slower. FIX2 made every sort read a `Float64Array`
 // copy of the ranks; R3 N3: that copy cost each re-sort 16 %.
 //
-// Now: a comparator (multi-column sorts) still gets a `Float64Array` copy, like an all-number
-// column; the integer-key sorts of a single column get the ranks themselves, as a separate
-// argument that `intKeys` reads at a read of its own, so the reads of column values never meet a
-// rank array, and no single-column sort copies the ranks.
+// Now: a comparator (a multi-column sort with a number or a `sortFn` column; since #139 a sort by
+// string columns only makes a pass of integer keys per column, multi-ranks.test.ts) still gets a
+// `Float64Array` copy, like an all-number column; the integer-key sorts get the ranks themselves,
+// as a separate argument that `intKeys` reads at a read of its own, so the reads of column values
+// never meet a rank array, and no single-column sort copies the ranks.
 
 vi.mock('./strategy', async (load) => {
   const real = await load<typeof import('./strategy')>()
@@ -46,9 +47,15 @@ describe('ranked sorts: who reads which kind of array (R2 N3, R3 N3)', () => {
       [{ id: 'mid', desc: true }],
       [{ id: 'many', desc: false }],
       [{ id: 'sorted', desc: false }],
+      // With a number column (#139: string columns alone are not compared any more).
       [
         { id: 'few', desc: true },
         { id: 'mid', desc: false },
+        { id: 'id', desc: false },
+      ],
+      [
+        { id: 'id', desc: true },
+        { id: 'many', desc: false },
       ],
     ] as const) {
       t.setSorting(by)
@@ -96,10 +103,12 @@ describe('ranked sorts: who reads which kind of array (R2 N3, R3 N3)', () => {
         }
       }
       expect(copies).toBe(0)
-      // The control: a multi-column sort copies each column's ranks for its comparator.
+      // The control: a multi-column sort that compares (a number column in it, #139) copies each
+      // string column's ranks for its comparator.
       t.setSorting([
         { id: 'few', desc: false },
         { id: 'mid', desc: false },
+        { id: 'id', desc: false },
       ])
       expect(t.getRowModel().rows).toHaveLength(N)
       expect(copies).toBe(2)

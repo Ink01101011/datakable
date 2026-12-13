@@ -102,9 +102,35 @@ table.clearSearch() // empties input and query: every row again
   more (up to 8 searched columns of short text: more columns or long text make blocks shorter), a
   searched column whose values repeat (at most one distinct value per 16 rows: a status, a city, a
   category) is scored once per distinct value and keystroke instead of once per row (the
-  dictionaries of ex-search 2.2.0, which DataKable uses from 2.3.0). Such a column keeps one byte per row (two above 256 distinct values) and its
-  distinct values instead of its words. A row changed in place is still compared with its current
-  value in that column. The first query finds these columns, reading each row once more.
+  dictionaries of ex-search, which DataKable uses from 2.3.0). Such a column keeps one byte per row (two above 256 distinct values) and its
+  distinct values instead of its words. The first query finds these columns, reading each row once more.
+- **Search now runs on ex-search 2.3.0** (from 2.4.0), and a column that repeats is not read
+  again. Once the first one-word query has found the repeated values of a block of rows, later
+  one-word keystrokes score that column from the byte it kept per row: its cells are neither read
+  nor case-folded again (ex-search's `immutableData`, which fits because DataKable builds a new
+  index for every new data array). Same rows, same order, same memory. Steady one-word keystrokes
+  at 100k rows, against 2.3.0 (Node 22, production build, medians of 11 fresh processes run in
+  turn, `scripts/perf/search-keystroke.mjs`):
+
+  | Searched columns (100k rows) | A query with fewer hits: 2.3.0 → 2.4.0 | With more hits: 2.3.0 → 2.4.0 |
+  | --- | --- | --- |
+  | 4 columns of two- or three-word text, 18 distinct values each | 61.6 → 42.2 ms | 61.1 → 42.0 ms |
+  | A column of distinct text, a status (5 values) and a city (40) | 46.1 → 37.1 ms | 66.1 → 59.3 ms |
+  | One column of one short word out of 300 | 15.8 → 7.9 ms | 21.7 → 19.3 ms |
+  | 4 columns of two- or three-word text, about 3,300 distinct values each | 85.5 → 86.9 ms | 93.8 → 95.8 ms |
+
+  The queries are one word with a typo; they hit 83,333 and 83,333 rows on the first shape,
+  20,000 and 100,000 on the second, 922 and 13,481 on the third, 6,445 and 63,624 on the last.
+  The last shape has no column that repeats within a block of rows: nothing is skipped for it,
+  and its readings are 1 to 3 % higher than 2.3.0's (the ranges of the 11 processes overlap in
+  both columns; ex-search 2.3.0 alone, without the option, read 0 to 2 % higher than 2.3.0 in
+  a three-way run). The first query of a data array takes 177 ms instead of
+  184 ms on the first shape and 41.5 ms instead of 46.1 ms on the third, and as long as before
+  on the other two (145 against 147 ms, 189 against 187 ms). A query with spaces over the first
+  shape takes 45.8 ms instead of 49.6 ms. As before, a row object changed in place without a new
+  array is not supported: a column that repeats then keeps scoring the value the row had, like
+  the kept scores and words, until a new array arrives (2.3.0 still compared that one cell with
+  its current value).
 - **The kept words share a memory allowance.** The search state of a data array stays within 2
   MiB: 10 bytes per data row for the scores kept between keystrokes, up to 4 bytes per hit, and
   the kept words and repeated-value ids in what is left (about 0.66 MiB at 100k rows, 1.3 MiB at

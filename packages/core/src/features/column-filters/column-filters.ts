@@ -236,7 +236,9 @@ function filterRows(
       first.error = undefined
     }
   }
-  return out ? out.subarray(0, n) : indices
+  // An array of its own size (#135): `out` is sized for every input row, and the step memo, the
+  // next step and the row model keep what is returned here.
+  return out ? (n < out.length ? out.slice(0, n) : out) : indices
 }
 
 const isSlice = (s: unknown): s is Record<string, unknown> =>
