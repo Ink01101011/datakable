@@ -1,0 +1,191 @@
+# What's new in 2.4
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="assets/sort-two-columns-2.4-light.png">
+  <img src="assets/sort-two-columns-2.4.png" alt="Bar chart: at 500,000 rows, adding the city to a sort by name takes one task of 89.0 ms in DataKable 2.2.0, 111.0 ms in 2.3.0 and 30.6 ms in 2.4.0. A sort by age, then name, in the same runs: 98.7, 128.2 and 99.8 ms." width="100%">
+</picture>
+
+**A big table sorted by two text columns no longer stalls the page, the first letter typed into a
+`contains` filter over a few long texts is fast again, search is faster where values repeat, and a
+filtered table keeps less memory.**
+
+The chart: at 500,000 rows, adding the city to a sort by name takes one task of 30.6 ms in 2.4.0,
+against 111.0 ms in 2.3.0 and 89.0 ms in 2.2.0; a sort by age, then name, measured in the same
+runs, takes 99.8 ms, as in 2.2.0 (98.7 ms; 128.2 ms in 2.3.0). This page says what changed for
+you, what it costs, and what is still not better. The full list of changes is in the
+[changelog](../packages/datakable/CHANGELOG.md).
+
+## In plain words
+
+- **Sorting by two text columns is more than three times faster than in 2.3.0.** At 500,000 rows it
+  now fits in one 50 ms task, so the page keeps responding while it sorts.
+- **Typing the first letter into a `contains` filter** over a column of a few long texts (a
+  product description, a long status) takes a third of the time it took in 2.3.0, and less than
+  in 2.2.0.
+- **Search keystrokes are faster** over columns whose values repeat (a status, a city), by about
+  a third over four such columns.
+- **A table with a filter keeps less memory**, and the 5 MB memory promise now says exactly which
+  combinations it covers.
+
+## What is not better
+
+- **A sort by a number column and a text column** at 500,000 rows takes 99.8 ms, as in 2.2.0
+  (98.7 ms): one task over the 50 ms budget. It is faster than 2.3.0 (128.2 ms).
+- **Columns of few long texts that share one string per text** (rows built from the same
+  constants): the first `contains` keystroke takes 0.7 to 0.8 ms longer than in 2.3.0, and the
+  next 0.2 ms longer. It is still faster than 2.2.0.
+- **Search over columns that do not repeat within a block of rows** (about 3,300 distinct values
+  per column over 100k rows): a keystroke reads 1 to 3 % higher than in 2.3.0, within the spread
+  of the runs.
+- **The second `contains` keystroke over a column of few texts** can compile its loop again
+  (issue [#143](https://github.com/Ink01101011/datakable/issues/143), still open): 2.4.0 adds tests
+  for it but no change.
+- **Two memory combinations stay outside the 5 MB promise** at 100k rows: a sort by a text column
+  of many distinct values together with a `contains` filter (4.96 to 5.00 MB, no margin), and the
+  same with a second text sort column (5.08 MB). A `contains` filter over many distinct mixed-case
+  texts with a query and a sort is also not covered (6.38 and 7.47 MB in the last measurement).
+- **A row object changed in place in the same array** (not supported; development reports
+  [`DK_DATA_MUTATED`](how-to-fix/errors.md#dk_data_mutated)): a searched column whose values repeat
+  now keeps scoring the row's old value until a new array arrives. 2.3.0 compared that one cell
+  with its current value. Pass a new array when rows change.
+- **Bundles grew** by 43 to 159 B gzip per change (see [Sizes](#sizes)).
+
+## What you need to do
+
+Nothing. 2.4.0 is a minor release: there is no breaking change, every option keeps its default,
+and the table returns the same rows in the same order as 2.3.0. Upgrade the packages you use:
+
+```sh
+npm install datakable@2.4.0
+```
+
+`datakable`, `@datakable/core` and `@datakable/react` are released together with one version, so
+upgrade all of the ones you have installed. If your app changes row objects in place without
+passing a new array, pass a new array (see above).
+
+## For developers
+
+Every figure below is Node 22, production build, medians of fresh processes run in turn for each
+version. The figures of the sort by two text columns were measured again for this page (see
+[The numbers](#the-numbers)); the others are quoted from the commit named next to them and from
+[Performance](how-to-use/performance.md#budgets).
+
+### A sort by several text columns makes a pass of integer keys per column (#139)
+
+From 10,000 rows each text column of a sort has collation ranks, and the sort makes one stable
+pass of integer keys per column, the last column first, instead of calling a comparator per
+comparison. 2.3.0 was slower than 2.2.0 there once a sort by a number column and a text column had
+run: it compared ranks and numbers with two comparators through one call. A sort by a number
+column and a text column still compares, with one comparator again, as in 2.2.0.
+
+- **Gain:** at 500,000 rows (every name its own, six cities), name then city 30.6 ms (111.0 ms in
+  2.3.0, 89.0 ms in 2.2.0); city descending then name 7.2 ms (134.0 and 98.6 ms). At 100k rows
+  9.1 ms (23.3 and 18.8 ms; commit `16c4dc8`). On Node 26 the 500,000-row figure is 27.8 ms
+  (103.5 and 86.6 ms; `16c4dc8`).
+- **Cost:** none measured: age then name 99.8 ms (128.2 ms in 2.3.0, 98.7 ms in 2.2.0); no more
+  memory kept (`16c4dc8`); +60 B gzip on the default preset (`16c4dc8`).
+- **Not reproduced:** the second figure of #139 (the longest slice of a re-sort after new data,
+  slower in 2.3.0 on Node 26) was not seen in 2.3.0 or 2.4.0 on either Node (`16c4dc8`). In the
+  run of this page, with the sort by name on, that slice reads 21.5 ms in 2.4.0 and 21.2 ms in
+  2.3.0, ranges overlapping: no difference measurable. 2.2.0 read 42.6 ms, and did it in one task
+  of 102 to 134 ms in 9 of the 21 processes.
+
+### A `contains` filter looks a long text up by five of its characters first (#142)
+
+A column whose sampled texts are longer than 15 characters on average looks a row's text up
+first by its length and five of its characters, among the rows it has just read, and takes that
+row's id only when the two texts are equal; otherwise the map decides, as before. Results are
+exact.
+
+- **Gain:** first keystroke over 100k rows of 50 texts, a string per row (commit `dd3ef91`, 31
+  processes): 218 characters 13.4 ms (40.5 ms in 2.3.0, 28.8 ms in 2.2.0); 218 characters parsed
+  from JSON 13.4 ms (38.1 and 27.6 ms); 18 characters 9.6 ms (12.7 and 12.9 ms); 56 characters
+  6.7 ms (6.6 and 14.2 ms).
+- **Cost:** where the rows of a text share one string, the first keystroke takes 7.5 ms against
+  6.7 ms in 2.3.0 (2.2.0: 13.8 to 27.3 ms) and the next 1.9 ms against 1.6 ms (`dd3ef91`).
+  +139 to +159 B gzip; five size limits raised to the smallest step that fits, by owner decision
+  (`dd3ef91`).
+
+### Search runs on ex-search 2.3.0
+
+A searched column whose values repeat is scored from the byte it keeps per row, and its cells are
+not read again after the first one-word query of a data array.
+
+- **Gain** (commit `17c0bbc`, 11 processes, 100k rows, steady one-word keystroke): 4 columns of
+  two- or three-word text with 18 distinct values each 42.2 ms (61.6 ms in 2.3.0); a column of
+  distinct text, a status and a city 37.1 ms (46.1 ms); one column of one short word out of 300
+  7.9 ms (15.8 ms).
+- **Cost:** over 4 columns of about 3,300 distinct values each, 86.9 ms against 85.5 ms, and
+  95.8 against 93.8 ms for a query with more hits (1 to 3 %, ranges overlapping; compared with
+  2.3.0 only). Memory within 0.02 MB of 2.3.0. The in-place change described above.
+
+### A filtered table keeps less memory; the 5 MB promise states its scope (#135)
+
+The rows a filter lets through are kept in an array of their own size, and the index of every
+row (4 bytes per row) is held weakly once a filter has removed rows, and built again when a filter
+changes (commit `681145e`). A memory reading is now taken one task after the scenario's last step,
+as a page is between two interactions, and the promise covers the combinations the budget test
+enforces (spec §9.3, owner decision; commit `b0797f9`).
+
+- **Gain:** at 100k rows, 0.38 MB less with any filter that removes rows, and a further 0.22 MB
+  when the filters keep 41k rows (`681145e`). 27 scenarios are enforced, reading 1.51 to 4.60 MB,
+  including a range filter with a sort by a text column of 100k distinct values and a one-word
+  query (4.60 MB), which 2.3.0 measured but did not enforce. See
+  [Performance](how-to-use/performance.md#budgets).
+- **Cost:** none measured: sort, re-sort after new data, keystroke and filter change take as long
+  as before at 100k and 500k rows (21 and 11 processes, no difference measurable; `681145e`);
+  +43 to +73 B gzip (`681145e`).
+- **Outside the promise** (measured, not enforced; `b0797f9`): range and `contains` filters with
+  a sort by a text column of 100k distinct values, 4.96 to 5.00 MB (10.21 MB in 2.2.0); the same
+  with two text sort columns, 5.08 MB (10.69 MB). The mixed-case `contains` combinations were not
+  measured again for 2.4.0: 6.38 and 7.47 MB in [What's new in 2.3](whats-new-in-2.3.md#not-held-to-the-budget-yet).
+
+### Second `contains` keystroke (#143, open)
+
+Tests only (commit `17f2779`): exactness of `contains` across the widths of its ids, and probe
+shapes for #143. The second keystroke on a column of few texts still compiles the run's loop
+again when the loop compiled inside the first one is gone by then: about 1.6 ms at 100k rows
+(`dd3ef91`). In the case #143 reports, 2.3.0 measured 1.8 ms against 1.2 ms in 2.2.0
+([What's new in 2.3](whats-new-in-2.3.md#what-you-may-notice)); 2.4.0 changes nothing there.
+
+### Docs (#144)
+
+The package READMEs are shorter: their examples moved to the
+[package references](README.md#package-reference), compiled and checked like every docs example. A test
+checks that the See it work transcript of the four READMEs, and the diagram of the root README,
+match a run of [`see-it-work.mjs`](examples/see-it-work.mjs). The 2.3.0 chart's data step is
+committed ([`run-sort-name-probe.mjs`](eval-data/run-sort-name-probe.mjs)) and its PNGs weigh about 275 KB
+instead of about 830 KB.
+
+### Sizes
+
+The size limits and the current size of every entry are in
+[Performance](how-to-use/performance.md#budgets). This release adds +60 B (`16c4dc8`), +43 to +73
+B (`681145e`) and +139 to +159 B (`dd3ef91`) gzip to the entries with features.
+
+## The numbers
+
+| Claim | Data | Setup |
+| --- | --- | --- |
+| Sort by two text columns, 500k rows (chart and #139 section) | [`eval-data/2.4.0-node22.jsonl`](eval-data/2.4.0-node22.jsonl) | 2026-12-13, Node 22.22.3, 21 processes per version run in turn, load average 2.9 to 4.8 |
+| `contains` first keystroke (#142) | commit `dd3ef91` | Node 22, 31 processes |
+| Search keystrokes | commit `17c0bbc`, [Search](how-to-use/search.md#how-it-works) | Node 22, 11 processes |
+| Memory (#135) | commits `681145e`, `b0797f9`; [`budgets/memory.budget.test.ts`](../budgets/memory.budget.test.ts) | Node 22, 5 runs of the file |
+
+The chart's data were taken with
+`node scripts/perf/compare.mjs --out docs/eval-data/2.4.0-node22.jsonl scripts/perf/sort-two-columns.mjs 21 v220=<2.2.0> v230=<2.3.0> head=packages/datakable -- 500000 6 mixed`,
+against `datakable`, `@datakable/core` and `@datakable/react` installed from npm at each version
+and this repository's build of 2.4.0 (commit `b0797f9`). The spec
+([`assets/sort-two-columns-2.4.json`](assets/sort-two-columns-2.4.json)) is written from the data
+by [`eval-data/chart-2.4.0.mjs`](eval-data/chart-2.4.0.mjs), which names the drawing command. Not
+measured for this page: Node 26 (quoted from `16c4dc8`), browsers, and memory of the sort (quoted
+from `16c4dc8`).
+
+## See also
+
+- [Performance](how-to-use/performance.md) — the budgets, every memory scenario and how the table
+  meets them.
+- [Sorting](how-to-use/sorting.md), [Column filters](how-to-use/column-filters.md) and
+  [Search](how-to-use/search.md) — the features this release changed.
+- [What's new in 2.3](whats-new-in-2.3.md) — the release before.
+- [Documentation index](README.md)

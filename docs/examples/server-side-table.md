@@ -143,14 +143,14 @@ export function UsersTable() {
   server pagination throws [`DK_MODE_ORDER`](../how-to-fix/errors.md#dk_mode_order) at creation (a development check).
 - **Timeout:** `useDataTable({ …, timeout: 10_000 })`, read once at creation.
 - **No fetcher:** fetch in your own code and pass each page as `data` with `rowCount`; the table
-  only holds the server-mode state ([server mode](../../packages/core/README.md#server-mode)).
+  only holds the server-mode state ([server mode](../packages/core.md#server-mode)).
 - **Validate the response:** add `schema` and the fetched rows are validated like any data
   ([Schema validation](schema-validation.md)).
 
 ## See also
 
-- [Server mode](../../packages/core/README.md#server-mode) and the
-  [status model](../../packages/core/README.md#status-model) in `@datakable/core`.
+- [Server mode](../packages/core.md#server-mode) and the
+  [status model](../packages/core.md#status-model) in `@datakable/core`.
 - [How to fix](../how-to-fix/README.md) — `DK_FETCH_FAILED`, [`DK_FETCH_BAD_RESPONSE`](../how-to-fix/errors.md#dk_fetch_bad_response),
   [`DK_FETCHER_WITHOUT_SERVER_MODE`](../how-to-fix/errors.md#dk_fetcher_without_server_mode).
 - [Server mode](../how-to-use/server-mode.md) and [paging on the

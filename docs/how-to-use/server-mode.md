@@ -417,7 +417,7 @@ the server matches the query. Details in [Search](search.md).
   [Search](search.md) — each feature's `mode` option.
 - [Server rendering (SSR)](ssr.md) — `initialData`: fetch the first page on the server.
 - [React](react.md) — `useDataTable` with a fetcher.
-- [`@datakable/core` server mode](../../packages/core/README.md#server-mode)
+- [`@datakable/core` server mode](../packages/core.md#server-mode)
 - [A server-side table](../examples/server-side-table.md) and [search through an
   API](../examples/async-search.md) — recipes.
 - [Fetch errors and retries](../how-to-fix/fetch-errors-and-retries.md) and [the loading state never

@@ -283,6 +283,6 @@ with a schema ([Schema validation](schema-validation.md)), whose output becomes 
 - [Schema validation](schema-validation.md) — `invalidCell` and cell issues.
 - [Diagnostics](diagnostics.md) — redaction and `sensitive` columns.
 - [Reading type errors](../how-to-fix/reading-type-errors.md)
-- [`@datakable/core` columns](../../packages/core/README.md#columns)
+- [`@datakable/core` columns](../packages/core.md#columns)
 - [Custom columns](../examples/custom-columns.md) — the recipe.
 - [Examples](../examples/README.md)

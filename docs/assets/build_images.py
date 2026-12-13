@@ -6,14 +6,18 @@
 Writes logo.svg (the mark on its own tile), logo-dark.svg / logo-light.svg (mark and
 wordmark), how-it-works-dark.svg / how-it-works-light.svg and, when rsvg-convert is installed,
 a 2x PNG of each. Pages show the PNGs: an SVG in <img> loads no fonts of its own. The rows,
-the removed row and the diagnostic in the diagram are the run of docs/examples/see-it-work.mjs;
-change both together. The diagram shows no measurement. Standard library only.
+the steps, the removed row and the diagnostic in the diagram are read from how-it-works.json,
+the run of docs/examples/see-it-work.mjs; packages/datakable/src/see-it-work.test.ts checks the
+file and the SVGs against a run of the script. The diagram shows no measurement. Standard library
+only.
 """
+import json
 import shutil
 import subprocess
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parent
+RUN = json.loads((OUT / "how-it-works.json").read_text(encoding="utf-8"))
 SANS = "'Helvetica Neue', Helvetica, Arial, sans-serif"
 MONO = "Menlo, Consolas, 'DejaVu Sans Mono', monospace"
 # The accent is the blue of the 2.3 hero chart (scripts/readme-hero.mjs).
@@ -97,13 +101,16 @@ def how_it_works(theme):
     W, H = 1200, 520
     b = [f'<rect width="{W}" height="{H}" fill="{t["bg"]}"/>']
     b.append(text(40, 52, "One call. Every row accounted for.", 30, t["text"], 700))
-    b.append(text(40, 84, "createTable({ data, rowKey: 'id' }), filtered to Bangkok and sorted by age", 17, t["grey"], family=MONO))
+    b.append(text(40, 84, RUN["call"], 17, t["grey"], family=MONO))
 
     # Your rows
     b.append(panel(t, 40, 120, 270, 230))
     b.append(text(60, 152, "Your rows", 18, t["text"], 700))
-    rows = [("1", "Mali", "Bangkok", None), ("2", "Anan", "Chiang Mai", "out"),
-            ("3", "Ploy", "Bangkok", "dup"), ("3", "Niran", "Bangkok", "dup")]
+    removed, dup = RUN["removed"]["key"], RUN["diagnostic"]["key"]
+    rows = [
+        (r["key"], r["name"], r["city"], "out" if r["key"] == removed else "dup" if r["key"] == dup else None)
+        for r in RUN["rows_in"]
+    ]
     for i, (key, name, city, flag) in enumerate(rows):
         y = 190 + i * 38
         colour = t["warn"] if flag == "dup" else t["soft"]
@@ -115,32 +122,34 @@ def how_it_works(theme):
     b.append(arrow(t, 318, 362, 235))
     b.append(panel(t, 370, 120, 500, 230))
     b.append(text(390, 152, "The pipeline", 18, t["text"], 700))
-    steps = ["filters", "validity", "search", "sorting", "pagination"]
-    for i, name in enumerate(steps):
+    at = [s["id"] for s in RUN["steps"]].index(RUN["removed"]["step"])
+    for i, name in enumerate(s["label"] for s in RUN["steps"]):
         x = 390 + i * 94
-        first = i == 0
+        first = i == at
         b.append(
             f'<rect x="{x}" y="200" width="84" height="64" rx="10" '
             f'fill="{t["accent"] if first else t["bg"]}" stroke="{t["accent"] if first else t["line"]}" stroke-width="2"/>'
         )
         b.append(text(x + 42, 238, name, 15, t["on_accent"] if first else t["soft"], 700 if first else 400, "middle"))
-    b.append(text(390, 312, "Anan leaves at the first step", 16, t["accent"], 700))
+    gone = next(r["name"] for r in RUN["rows_in"] if r["key"] == removed)
+    where = "the first step" if at == 0 else f'the {RUN["steps"][at]["label"]} step'
+    b.append(text(390, 312, f"{gone} leaves at {where}", 16, t["accent"], 700))
 
     # Rows on screen
     b.append(arrow(t, 878, 922, 235))
     b.append(panel(t, 930, 120, 230, 230))
     b.append(text(950, 152, "Rows on screen", 18, t["text"], 700))
-    for i, name in enumerate(["Niran", "Mali", "Ploy"]):
+    for i, name in enumerate(RUN["rows_out"]):
         b.append(text(950, 190 + i * 38, name, 17, t["soft"], family=MONO))
 
     # What the table tells you
     b.append(panel(t, 40, 390, 540, 96, stroke=t["warn"], fill=t["bg"]))
-    b.append(text(60, 424, "DK_DUPLICATE_ROW_KEY", 17, t["warn"], 700, family=MONO))
-    b.append(text(60, 458, "Two rows share id 3: where, what it breaks, and a key that is unique", 16, t["soft"]))
+    b.append(text(60, 424, RUN["diagnostic"]["code"], 17, t["warn"], 700, family=MONO))
+    b.append(text(60, 458, f"Two rows share id {dup}: where, what it breaks, and a key that is unique", 16, t["soft"]))
     b.append(f'<path d="M100 350 V390" stroke="{t["warn"]}" stroke-width="2.5" stroke-dasharray="5 5"/>')
 
     b.append(panel(t, 620, 390, 540, 96, stroke=t["accent"], fill=t["bg"]))
-    b.append(text(640, 424, "explainRow(2)", 17, t["accent"], 700, family=MONO))
+    b.append(text(640, 424, f"explainRow({removed})", 17, t["accent"], 700, family=MONO))
     b.append(text(640, 458, "Names the step that removed the row, and how to get it back", 16, t["soft"]))
     b.append(
         f'<path d="M432 264 V296 M432 322 V370 H660 V390" fill="none" stroke="{t["accent"]}" '

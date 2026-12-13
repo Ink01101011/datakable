@@ -68,65 +68,31 @@ npm install datakable react
 ```
 
 ```tsx
-import { useDataTable } from 'datakable/react'
+import { DataTable } from 'datakable/react'
 
 type User = { id: number; name: string; age: number; city: string }
 
+// Zero-config: columns come from the data; sort headers, a search input, pagination and
+// Loading / Empty / Error states are on. Unstyled: style its data-* hooks, or import
+// 'datakable/styles.css'.
 export function Users({ users }: { users: User[] }) {
-  // Zero-config: columns come from the data; sorting, filters, search and pagination are on.
-  const table = useDataTable({ data: users, rowKey: 'id' })
-  const { rows, filteredCount, status, isInitialLoad } = table.rowModel
-
-  if (status === 'error' && isInitialLoad) return <p>Could not load users.</p>
-  return (
-    <section data-status={status}>
-      <input
-        value={table.state.search.input}
-        onChange={(e) => void table.setSearch(e.target.value)}
-        placeholder="Search"
-      />
-      <table>
-        <thead>
-          <tr>
-            <th aria-sort={table.getSortDirection('name') === 'desc' ? 'descending' : 'none'}>
-              <button type="button" onClick={() => table.toggleSort('name')}>
-                Name
-              </button>
-            </th>
-            <th>Age</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.key}>
-              <td>{row.original.name}</td>
-              <td>{row.original.age}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p>{filteredCount} users</p>
-      <button type="button" disabled={!table.canPrevPage()} onClick={table.prevPage}>
-        Previous
-      </button>
-      <button type="button" disabled={!table.canNextPage()} onClick={table.nextPage}>
-        Next
-      </button>
-    </section>
-  )
+  return <DataTable data={users} rowKey="id" caption="Users" />
 }
 ```
 
-The default preset is `columnFilters`, `validity`, `search`, `sorting` and `pagination`. Pass
-`features` to choose your own; see [`@datakable/core`](packages/core/README.md) for columns,
-schema validation, server mode, the status model, diagnostics and `explain()`.
+The same table, headless: `useDataTable({ data })` returns the rows and the methods, typed
+against the row type, so `toggleSort('nmae')` does not compile
+([the full component](packages/datakable/README.md#quick-start)). The default preset is
+`columnFilters`, `validity`, `search`, `sorting` and `pagination`. Pass `features` to choose your
+own; see [`@datakable/core`](packages/core/README.md) for columns, schema validation, server mode,
+the status model, diagnostics and `explain()`.
 
 <details>
 <summary>Requirements</summary>
 
 Requires React `>=18`; the types need TypeScript `>=5.4`; in Node.js (SSR, tests), Node `>=18.18`.
 Without React, `npm install datakable` and use `createTable`
-([`datakable`](packages/datakable/README.md#without-react)).
+([`datakable` without React](docs/packages/datakable.md#without-react)).
 
 </details>
 
@@ -206,7 +172,7 @@ three packages and of their runtime dependencies for `fetch`, `XMLHttpRequest`, 
 - The public API has been stable since 1.0 and follows semantic versioning. What each release
   changed, with its numbers, is in the
   [release notes](https://github.com/Ink01101011/datakable/releases) and in `docs/whats-new-in-*.md`
-  ([2.3](docs/whats-new-in-2.3.md)).
+  ([2.4](docs/whats-new-in-2.4.md), [2.3](docs/whats-new-in-2.3.md)).
 - [What you can rely on](docs/README.md#what-you-can-rely-on): the memory, task-length and
   bundle-size budgets, exact results and compiled docs, each checked by a test, a budget or a
   script.
@@ -216,10 +182,12 @@ three packages and of their runtime dependencies for `fetch`, `XMLHttpRequest`, 
   instead of 1.87 MB, and the first sort takes as long as before (248 against 251 ms). The
   [chart](docs/assets/hero-sort-memory-dark.png) is built by
   [`scripts/readme-hero.mjs`](scripts/readme-hero.mjs) from
-  [`docs/eval-data/2.3.0-node22.jsonl`](docs/eval-data/2.3.0-node22.jsonl), measured with
+  [`docs/eval-data/2.3.0-node22.jsonl`](docs/eval-data/2.3.0-node22.jsonl), written by
+  [`run-sort-name-probe.mjs`](docs/eval-data/run-sort-name-probe.mjs) from the runs of
   [`sort-name-probe.mjs`](docs/eval-data/sort-name-probe.mjs).
 - The logo and the diagram above are drawn by
-  [`docs/assets/build_images.py`](docs/assets/build_images.py).
+  [`docs/assets/build_images.py`](docs/assets/build_images.py); a test checks the diagram's rows
+  and the See it work output against a run of `see-it-work.mjs`.
 - The design is in the [design spec](docs/superpowers/specs/2026-10-12-core-api-design.md).
 
 ## Docs
@@ -230,7 +198,7 @@ three packages and of their runtime dependencies for `fetch`, `XMLHttpRequest`, 
 | [How to use](docs/how-to-use/README.md) | one part of the API per page |
 | [Examples](docs/examples/README.md) | complete recipes, each compiled and run by a test |
 | [How to fix](docs/how-to-fix/README.md) | troubleshooting by symptom, `DK_*` code and type error |
-| [What's new in 2.3](docs/whats-new-in-2.3.md) | what 2.3 changed, with its numbers |
+| [What's new in 2.4](docs/whats-new-in-2.4.md) | what 2.4 changed, with its numbers ([2.3](docs/whats-new-in-2.3.md)) |
 
 ## Contributing
 

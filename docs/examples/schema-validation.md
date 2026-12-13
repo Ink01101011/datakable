@@ -127,7 +127,7 @@ export function AccountsTable({ json }: { json: unknown[] }) {
 
 ## See also
 
-- [Schema validation](../../packages/core/README.md#schema-validation) in `@datakable/core`.
+- [Schema validation](../packages/core.md#schema-validation) in `@datakable/core`.
 - [How to fix](../how-to-fix/README.md) — `DK_SCHEMA_INVALID_ROW`, [`DK_SCHEMA_CRASHED`](../how-to-fix/errors.md#dk_schema_crashed).
 - [Schema validation](../how-to-use/schema-validation.md) and [Validity](../how-to-use/validity.md)
   — the guides.

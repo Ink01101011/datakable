@@ -258,7 +258,7 @@ startTable(table)
 - [Server mode](server-mode.md) — the fetcher, `rowCount` and the statuses.
 - [React](react.md) — `useDataTable` and `<DataTable />`.
 - [State](state.md) — `initialState` and controlled slices.
-- [`datakable` SSR](../../packages/datakable/README.md#ssr)
+- [`datakable` SSR](../packages/datakable.md#ssr)
 - [Server rendering with Next.js](../examples/nextjs-ssr.md) — the recipe.
 - [SSR and hydration problems](../how-to-fix/ssr-and-hydration.md) — troubleshooting.
 - [Examples](../examples/README.md)

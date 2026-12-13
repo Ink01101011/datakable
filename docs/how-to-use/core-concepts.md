@@ -317,5 +317,5 @@ throws ([`DK_INVALID_OPTION`](../how-to-fix/errors.md#dk_invalid_option)) naming
 - [State](state.md) — snapshots, listeners and controlled slices.
 - [Features](features.md) — the methods features add to the table.
 - [Diagnostics](diagnostics.md) — sinks, redaction and `explain()`.
-- [`@datakable/core` README](../../packages/core/README.md#table-api) — the table API reference.
+- [`@datakable/core` reference](../packages/core.md#table-api) — the table API reference.
 - [The table shows no rows](../how-to-fix/no-rows.md) — reading the row model when rows go missing.

@@ -7,9 +7,10 @@ problem becomes a diagnostic with a stable `DK_*` code, the exact location and a
 is the central index of the docs: every guide, example and troubleshooting page is linked from
 here.
 
-**New in 2.3:** faster search keystrokes, less memory for string sorts and `contains` filters, and
-more combinations held to the 5 MB memory budget, with no API change and nothing to do on
-upgrade. See [What's new in 2.3](whats-new-in-2.3.md).
+**New in 2.4:** a sort by two text columns more than three times faster than in 2.3.0, a faster
+first `contains` keystroke over a few long texts, faster search where values repeat, and less
+memory with a filter, with nothing to do on upgrade. See [What's new in 2.4](whats-new-in-2.4.md)
+(and [2.3](whats-new-in-2.3.md)).
 
 ## What you can rely on
 
@@ -123,7 +124,7 @@ The diagnostics reference and the type-error guide used to live at `docs/errors.
 
 ## Package reference
 
-Each package README is the API reference for that package:
+Each package README says what the package is and starts you off:
 
 - [`datakable`](../packages/datakable/README.md) — the main entry: `createTable` with the default
   feature preset (no React), and `useDataTable` and `<DataTable />` on `datakable/react`.
@@ -132,14 +133,16 @@ Each package README is the API reference for that package:
 - [`@datakable/core`](../packages/core/README.md) — the headless, framework-agnostic table store,
   features, diagnostics and `explain()`.
 
-The READMEs keep one example per topic; the full notes they link to are the
+The API reference of each package, with an example per topic, is the
 [`datakable` reference](packages/datakable.md), the [`@datakable/react` reference](packages/react.md)
-and the [`@datakable/core` reference](packages/core.md). Working on the repository itself (commands,
+and the [`@datakable/core` reference](packages/core.md); the READMEs keep their first examples and
+link every other topic there. Working on the repository itself (commands,
 conventions, releasing): [Contributing](contributing.md).
 
 DataKable follows semantic versioning from 1.0: a breaking change to the public API, including a
 `DK_*` code's meaning, ships only in a new major version. `core`, `react` and `datakable` always
-share one version. What each release changed: [What's new in 2.3](whats-new-in-2.3.md), and the
+share one version. What each release changed: [What's new in 2.4](whats-new-in-2.4.md),
+[What's new in 2.3](whats-new-in-2.3.md), and the
 [changelog](../packages/datakable/CHANGELOG.md).
 
 ## Contributing to the docs
