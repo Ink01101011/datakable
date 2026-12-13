@@ -297,6 +297,24 @@ const BAIL = 512
 const LONG = 15
 const SLOTS = 1024
 
+/** {@link byIds}'s `find`, made only for a column of long texts ({@link LONG}). */
+const finder = (values: ColumnValues) => {
+  const at = new Uint32Array(SLOTS)
+  return (v: string, r: number, ids: Ids) => {
+    const l = v.length
+    const q = l >> 2
+    const h =
+      (((((l * 31 + v.charCodeAt(0)) * 31 + v.charCodeAt(q)) * 31 + v.charCodeAt(l >> 1)) * 31 +
+        v.charCodeAt(l - 1 - q)) *
+        31 +
+        v.charCodeAt(l - 1)) &
+      (SLOTS - 1)
+    const p = at[h] as number
+    at[h] = r
+    return values[p] === v && (ids[p] as number)
+  }
+}
+
 /** The run of a `contains` filter over a column with a string per row ({@link Folds}). */
 const byRow =
   (texts: (string | undefined)[], values: ColumnValues, needle: string): Run =>
@@ -344,21 +362,7 @@ const byIds =
     let ids = f.ids as Ids
     /** Per id, this needle: 1 no match, 2 match (0: not tested yet). */
     const hit = new Uint8Array(values.length + 1)
-    const long = f.long
-    const at = new Uint32Array(SLOTS)
-    const find = (v: string, r: number, ids: Ids) => {
-      const l = v.length
-      const q = l >> 2
-      const h =
-        (((((l * 31 + v.charCodeAt(0)) * 31 + v.charCodeAt(q)) * 31 + v.charCodeAt(l >> 1)) * 31 +
-          v.charCodeAt(l - 1 - q)) *
-          31 +
-          v.charCodeAt(l - 1)) &
-        (SLOTS - 1)
-      const p = at[h] as number
-      at[h] = r
-      return values[p] === v && (ids[p] as number)
-    }
+    const find = f.long ? finder(values) : undefined
     let k = 0
     for (let i = 0; i < n; i++) {
       const r = rows[i] as number
@@ -371,7 +375,7 @@ const byIds =
         }
         // (A Map key becomes an internalized string in V8: the cell text, never a folded one,
         // on which `includes` then took twice as long until the next collection.)
-        id = (long && find(v, r, ids)) || (seen.get(v) as number)
+        id = find?.(v, r, ids) || (seen.get(v) as number)
         if (!id) {
           id = texts.push(pre?.[r] ?? fold(v)) - 1
           seen.set(v, id)

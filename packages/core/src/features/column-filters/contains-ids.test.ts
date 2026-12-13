@@ -2333,4 +2333,48 @@ describe('contains: few long texts looked up by five characters, confirmed by th
     expect(f.ids).toBeDefined()
     expect(f.long).toBe(false)
   })
+
+  // FIX1 (R1 F2): the slots and `find` are made only for a column of long texts. A run over a
+  // column of short texts makes neither (2.4.0 before this made a 4 KB array and a closure per
+  // run there too: six cities, the second keystroke, is the shape the review measured).
+  it('a run over short texts makes no slots; a run over long texts does', () => {
+    const Real = Uint32Array
+    let slots = 0
+    class Counting extends Real {
+      // biome-ignore lint/suspicious/noExplicitAny: the constructor's overloads, forwarded as they are
+      constructor(...a: any[]) {
+        // @ts-expect-error the overloads of the typed-array constructor, forwarded
+        super(...a)
+        if (a[0] === 1024) slots++
+      }
+      static override [Symbol.hasInstance](x: unknown) {
+        return x instanceof Real
+      }
+    }
+    const runs = (data: R[], needles: string[]) => {
+      const { t, held } = probed(data)
+      vi.stubGlobal('Uint32Array', Counting)
+      const made: number[] = []
+      for (const q of needles) {
+        const before = slots
+        t.setColumnFilter('c', { type: 'contains', value: q })
+        made.push(slots - before)
+        expect(ids(t)).toEqual(want(data, q))
+      }
+      vi.stubGlobal('Uint32Array', Real)
+      const f = held()[0] as Shape & { long?: boolean }
+      t.destroy()
+      return { made, long: f.long }
+    }
+    const short = runs(spread(5_000, 6), ['c', 'ci', 'city 1'])
+    expect(short.long).toBe(false)
+    expect(short.made).toEqual([0, 0, 0])
+    const pool = Array.from({ length: 6 }, (_, i) => `A long remark number ${i}, all about it`)
+    const long = runs(
+      Array.from({ length: 5_000 }, (_, i) => ({ id: i, n: i % 100, c: `${pool[i % 6]}` })),
+      ['a', 'al', 'remark number 3'],
+    )
+    expect(long.long).toBe(true)
+    expect(long.made[0]).toBe(1)
+  })
 })
