@@ -28,16 +28,16 @@ Bundle sizes are held by a limit per entry in
 [`scripts/size-limits.mjs`](../../scripts/size-limits.mjs), a ratchet that CI enforces: an entry
 that grows past it fails, and raising one needs a stated reason. The spec's targets are printed
 next to them by `pnpm size`, not enforced; the entries with features are above them. Sizes of
-2.3.0 (gzip, `pnpm check:size`):
+2.4.0 (gzip, `pnpm check:size`):
 
 | Entry | Size | Limit (CI) | Spec target |
 | --- | --- | --- | --- |
 | `@datakable/core` `createTable` | 14.81 KB | 15 KB | ≤ 15 KB |
-| `@datakable/core` `createTable` + `columnFilters` + `sorting` + `pagination` | 26.14 KB | 26.25 KB | ≤ 24 KB |
-| `@datakable/core` the same + `search` | 30.45 KB | 30.5 KB | none |
-| `datakable` `createTable`, default preset | 30.74 KB | 30.75 KB | ≤ 27 KB |
-| `datakable/react` `useDataTable`, default preset + hook | 32.43 KB | 32.5 KB | ≤ 28.5 KB |
-| `datakable/react` `<DataTable />`, default preset + component | 36.36 KB | 36.5 KB | ≤ 32.5 KB |
+| `@datakable/core` `createTable` + `columnFilters` + `sorting` + `pagination` | 26.29 KB | 26.5 KB | ≤ 24 KB |
+| `@datakable/core` the same + `search` | 30.58 KB | 30.75 KB | none |
+| `datakable` `createTable`, default preset | 30.88 KB | 31 KB | ≤ 27 KB |
+| `datakable/react` `useDataTable`, default preset + hook | 32.57 KB | 32.75 KB | ≤ 28.5 KB |
+| `datakable/react` `<DataTable />`, default preset + component | 36.51 KB | 36.75 KB | ≤ 32.5 KB |
 
 The memory budget is checked at 100k rows in these combinations (`budgets/memory.budget.test.ts`,
 measured on the built packages in Node, production mode, with the default preset):
@@ -155,22 +155,28 @@ What changed in 2.3.0:
   keystroke: over 100k rows of three statuses with a text of its own in each of the last 3,000,
   that keystroke takes 0.4 ms (2.1 ms when they were widened, 1.5 ms in 2.2.0). A column of a
   few hundred rare texts that the sample reads once each keeps a byte per row more than its
-  texts need. A band is still widened midway: rare texts, a few hundred each held by one row,
-  in about the last 256 to 330 of 100k rows next to a few frequent texts, of which the sample
-  reads only two or three, so the ids start at 1 byte; the next keystroke takes 1.8 ms against
-  1.2 ms in 2.2.0 (tracked for a later release). Without, each row keeps its folded string
+  texts need. On a column of few texts the keystroke after the first may compile its loop
+  again (V8 drops the loop compiled within the first keystroke when a path is first taken late
+  in that run, or when a full collection falls between the two keystrokes): over 100k rows of
+  three statuses with a text of its own in each of the last 280 or 3,000 rows, the second
+  keystroke takes about 1.6 ms and the third 0.3 ms (2.2.0: 3.3 to 3.4 ms each; Node 22,
+  medians of 21 processes, 2.4.0; tracked in #143). Without, each row keeps its folded string
   (8 bytes per row and the strings), as every column did in 2.2.0.
 - A column of few texts (at most 64 among 1,024 cells read at pseudo-random rows) gets its ids
   within its first keystroke: over 100k rows of six cities that keystroke takes 4.3 ms
   (9.0 ms in 2.2.0) and the next 1.1 ms (2.4 ms). Those are six strings shared by the
-  rows; when each row holds a string of its own (built per row, or parsed from JSON), the
-  lookups cost what folding saved, as each lookup reads the whole text on Node 22. For short
-  texts the first keystroke takes about as long as in 2.2.0 (six values parsed from JSON:
-  7.2 ms against 7.0 ms, the next 0.6 ms against 2.9 ms); for longer ones it is slower than in
-  2.2.0. Over 100k rows of 50 texts built per row it is 9 % slower for texts of 18 characters
-  (9.6 ms against 8.8 ms), 11 % for 56 characters (16.2 ms against 14.6 ms), and 40.2 ms against
-  26.2 ms for 218 characters (34.1 ms against 24.6 ms parsed from JSON; tracked for a later
-  release), the next 0.3 ms against 4.6 ms. If the
+  rows; when each row holds a string of its own (built per row, or parsed from JSON), a lookup
+  in a map reads the whole text on Node 22. Since 2.4.0 (#142) a column whose sampled texts are
+  longer than 15 characters on average looks a row's text up first by its length and five of
+  its characters, among the rows it has just read, and takes that row's id only when the two
+  texts are equal. Over 100k rows of 50 texts built per row the first keystroke takes 9.6 ms
+  for texts of 18 characters (12.9 ms in 2.2.0, 12.7 ms in 2.3.0), 6.7 ms for 56 characters
+  (14.2 ms; 6.6 ms), 13.4 ms for 218 characters (28.8 ms; 40.5 ms) and 13.4 ms parsed from
+  JSON (27.6 ms; 38.1 ms), the next 0.3 to 0.4 ms (3.3 to 14.7 ms in 2.2.0); six values built
+  per row 8.2 ms (11.2 ms; 7.9 ms). Where the rows of a text share one string of 18 or 218
+  characters, the first keystroke takes 0.7 to 0.8 ms longer than in 2.3.0 (7.5 ms against 6.7
+  ms; 2.2.0: 13.8 and 27.3 ms) and the next 0.2 ms longer (1.9 ms against 1.6 ms). (Node 22,
+  medians of 31 processes, one keystroke 5 ms after the other, 2.4.0.) If the
   1,024 cells show few texts in a column that holds many, the keystroke finds out before it filters: it looks at 2,048 rows of its run, in
   32 blocks of 64 rows spread over it, and with more than 512 distinct texts among them (one
   row in four) the column gives its ids up, answers from a folded string per row and leaves the

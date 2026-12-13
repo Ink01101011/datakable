@@ -21,15 +21,15 @@ For reference, CI fails when an entry of DataKable's own code (minified + gzip, 
 without its dependencies and React) grows past its size limit in
 [`scripts/size-limits.mjs`](../../scripts/size-limits.mjs); raising a limit needs a stated reason.
 `pnpm size` prints each entry's size against its limit and against the design spec's target,
-which is not enforced: the entries with features are above it. In 2.3.0:
+which is not enforced: the entries with features are above it. In 2.4.0:
 
 | Import | Size | Limit (CI) | Spec target |
 |---|---|---|---|
 | `@datakable/core`: `createTable` | 14.81 KB | 15 KB | ≤ 15 KB |
-| `@datakable/core`: `createTable` + `columnFilters` + `sorting` + `pagination` | 26.14 KB | 26.25 KB | ≤ 24 KB |
-| `datakable`: `createTable` (default preset) | 30.74 KB | 30.75 KB | ≤ 27 KB |
-| `datakable/react`: `useDataTable` (default preset) | 32.43 KB | 32.5 KB | ≤ 28.5 KB |
-| `datakable/react`: `<DataTable />` (default preset) | 36.36 KB | 36.5 KB | ≤ 32.5 KB |
+| `@datakable/core`: `createTable` + `columnFilters` + `sorting` + `pagination` | 26.29 KB | 26.5 KB | ≤ 24 KB |
+| `datakable`: `createTable` (default preset) | 30.88 KB | 31 KB | ≤ 27 KB |
+| `datakable/react`: `useDataTable` (default preset) | 32.57 KB | 32.75 KB | ≤ 28.5 KB |
+| `datakable/react`: `<DataTable />` (default preset) | 36.51 KB | 36.75 KB | ≤ 32.5 KB |
 
 The dependencies add, gzip: 6.43 KB for search (ex-search 2.3.0's `ExSearch` and `Scorer`; it
 takes its sorts from `exsorted` now, 9.73 KB with them when nothing else brings them; 2.2.0 was
