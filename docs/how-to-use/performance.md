@@ -34,10 +34,10 @@ next to them by `pnpm size`, not enforced; the entries with features are above t
 | --- | --- | --- | --- |
 | `@datakable/core` `createTable` | 14.81 KB | 15 KB | ≤ 15 KB |
 | `@datakable/core` `createTable` + `columnFilters` + `sorting` + `pagination` | 26.14 KB | 26.25 KB | ≤ 24 KB |
-| `@datakable/core` the same + `search` | 30.38 KB | 30.5 KB | none |
-| `datakable` `createTable`, default preset | 30.67 KB | 30.75 KB | ≤ 27 KB |
-| `datakable/react` `useDataTable`, default preset + hook | 32.37 KB | 32.5 KB | ≤ 28.5 KB |
-| `datakable/react` `<DataTable />`, default preset + component | 36.29 KB | 36.5 KB | ≤ 32.5 KB |
+| `@datakable/core` the same + `search` | 30.45 KB | 30.5 KB | none |
+| `datakable` `createTable`, default preset | 30.74 KB | 30.75 KB | ≤ 27 KB |
+| `datakable/react` `useDataTable`, default preset + hook | 32.43 KB | 32.5 KB | ≤ 28.5 KB |
+| `datakable/react` `<DataTable />`, default preset + component | 36.36 KB | 36.5 KB | ≤ 32.5 KB |
 
 The memory budget is checked at 100k rows in these combinations (`budgets/memory.budget.test.ts`,
 measured on the built packages in Node, production mode, with the default preset):
@@ -119,6 +119,23 @@ Each table is read 150 ms after its last step: the column's ids are then made (s
 at once instead, while the column still keeps a string per row, they are 8.13, 8.17, 8.10 and
 5.37 MB). With data that is not internalized they read 6.19, 7.33, 8.35 and 6.22 MB (2.2.0:
 9.70, 9.19, 9.02 and 9.24 MB).
+
+What changed in 2.4.0:
+
+- Search now runs on ex-search 2.3.0. A searched column whose values repeat is scored from the
+  byte it keeps per row and its cells are not read again after the first one-word query of a
+  data array, so a steady one-word keystroke at 100k rows takes 42.2 ms instead of 61.6 ms over
+  4 columns of two- or three-word text with 18 distinct values each, 37.1 ms instead of 46.1 ms
+  over a column of distinct text, a status and a city, and 7.9 ms instead of 15.8 ms over one
+  column of one short word out of 300. Over 4 columns with about 3,300 distinct values each,
+  where no column repeats within a block of rows, nothing is skipped and it reads 1 to 3 %
+  higher (86.9 ms against 85.5 ms, 95.8 against 93.8 ms for a query with more hits). The first query takes 177 ms instead of 184 ms on the first
+  shape and as long as before on the last (189 against 187 ms). The same rows in the same
+  order; the memory readings above were taken again and are within 0.02 MB of 2.3.0's (the 26
+  enforced scenarios read 1.93 to 4.74 MB). Node 22, production build, medians of 11 fresh
+  processes run in turn for each version: `node scripts/perf/compare.mjs
+  scripts/perf/search-keystroke.mjs 11 v230=<a directory with datakable@2.3.0 installed>
+  head=packages/datakable -- <shape>`. See [Search](search.md#how-it-works).
 
 What changed in 2.3.0:
 

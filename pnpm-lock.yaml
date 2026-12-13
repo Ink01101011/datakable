@@ -94,8 +94,8 @@ importers:
   packages/core:
     dependencies:
       ex-search:
-        specifier: 2.2.0
-        version: 2.2.0(exsorted@1.3.0)(react@19.3.0)
+        specifier: 2.3.0
+        version: 2.3.0(exsorted@1.3.0)(react@19.3.0)
       exsorted:
         specifier: 1.3.0
         version: 1.3.0
@@ -963,8 +963,8 @@ packages:
   estree-walker@3.0.3:
     resolution: {integrity: sha512-7RUKfXgSMMkzt6ZuXmqapOurLGPPfgj6l9uRZ7lRGolvk0y2yocc35LdcxKC5PQZdn2DMqioAQ2NoWcrTKmm6g==}
 
-  ex-search@2.2.0:
-    resolution: {integrity: sha512-I6EdTNmp78lg8rNrssrJde7sVOSy/UUwkYbqd2qy7StXU0j+r3fcmxVDhhhlszT6WuTnKquUKGWZwudM9c3+hQ==}
+  ex-search@2.3.0:
+    resolution: {integrity: sha512-Jkvj3n4u+14mGmixNbCkqtddIbeobogMsl+SE+mCt/Pm4JdU5hmElgQUnrmx8O5hv249rXjkNekl2xp9uiQn7w==}
     engines: {node: '>=18'}
     peerDependencies:
       ex-flow: ^1.0.4
@@ -1553,8 +1553,8 @@ packages:
     resolution: {integrity: sha512-YVGIj2kamLSTxw6NsZjoBxfSwsn0ycdesmc4p+Q21c5zPuZ1pl+NfxVdxPtdHvmNVOQ6XSYG4AUtyt/Fi7D16Q==}
     engines: {node: '>=10'}
 
-  ws@8.22.0:
-    resolution: {integrity: sha512-Ydggc987+RO0AnWtZ/7Wq9FtNvcrL1b/RO0ud9mWjUPgDrsAAwQSF51sm2hm1XofbU/4jkpGEsLFsZZxU+1DOg==}
+  ws@8.23.2:
+    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -2246,7 +2246,7 @@ snapshots:
     dependencies:
       '@types/estree': 1.0.9
 
-  ex-search@2.2.0(exsorted@1.3.0)(react@19.3.0):
+  ex-search@2.3.0(exsorted@1.3.0)(react@19.3.0):
     dependencies:
       exsorted: 1.3.0
     optionalDependencies:
@@ -2295,7 +2295,7 @@ snapshots:
       buffer-image-size: 0.6.4
       entities: 7.0.1
       whatwg-mimetype: 3.0.0
-      ws: 8.22.0
+      ws: 8.23.2
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -2745,7 +2745,7 @@ snapshots:
       string-width: 4.2.3
       strip-ansi: 6.0.1
 
-  ws@8.22.0: {}
+  ws@8.23.2: {}
 
   y18n@5.0.8: {}
 
