@@ -167,15 +167,46 @@ What changed in 2.4.0:
   (11 processes each, ranges overlapping). `node scripts/perf/compare.mjs
   scripts/perf/sort-probe.mjs 21 base=<the commit before> head=packages/datakable -- 100000`.
 
+- A sort by several string columns calls no comparator any more (#139). From 10,000 rows each
+  string column of the sort has collation ranks, and the sort makes one pass of integer keys
+  per column, the last column first: each pass keeps the order of the pass before among rows
+  with the same key, which is the order of comparing column by column. Each pass is the sort of
+  a single column (usually a count of the ranks). At 500,000 rows (every name its own, six
+  cities) adding the city to a sort by name is one task of 32.3 ms (112.0 ms in 2.3.0, 88.5 ms
+  in 2.2.0), within the 50 ms task budget for the first time, and a sort by city descending,
+  then name, 10.7 ms (133.6 and 96.1 ms); at 100k rows 9.1 ms (23.3 and 18.8 ms) and 1.7 ms
+  (23.0 and 16.1 ms). On Node 26 the 500,000-row readings are 27.8 ms (103.5 and 86.6 ms) and
+  12.2 ms (129.9 and 91.1 ms). Same rows, same order.
+
+  Why 2.3.0 was slower than 2.2.0 there: these readings are taken after one sort by a number
+  column and a string column. 2.3.0 compared ranks with a comparator of their own, apart from
+  the one for numbers; once a sort had called both through the same call, every later
+  multi-column sort paid for telling them apart, on Node 22 as on Node 26. Without that first
+  sort 2.3.0 read 80.5 ms and 2.2.0 81.3 ms (31.4 ms now). A sort by a number column and a
+  string column still compares; ranks reach the number comparator again, as in 2.2.0: 99.2 ms
+  (128.9 ms in 2.3.0, 98.5 ms in 2.2.0).
+
+  The longest slice of a re-sort after a new data array (3 rows edited, the sort by name on) is
+  unchanged at 21.5 ms (21.3 ms in 2.3.0; 2.2.0 did it in one task of 102.4 ms). When the array
+  arrives with no sort on and every string is ranked again, 2.4.0, 2.3.0 and 2.2.0 read 25.9,
+  25.6 and 25.7 ms, ranges overlapping: no difference measurable (22.4, 22.0 and 26.1 ms on
+  Node 26, 11 processes). Node 22, production build, medians of 21 fresh processes run in turn for each
+  version (11 for the readings without the first sort): `node scripts/perf/compare.mjs
+  scripts/perf/sort-two-columns.mjs 21 v220=<a directory with datakable@2.2.0 installed>
+  v230=<one with 2.3.0> head=packages/datakable -- 500000 6 mixed` (`cold` in place of `mixed`
+  for the last reading).
+
 What changed in 2.3.0:
 
 - A sorted string column keeps 1, 2 or 4 bytes per row for its collation ranks (was 8) and no
   array of its distinct strings. A sort by one such column counts the ranks where they are.
   At 500,000 rows a sort by one string column and then another runs as one task of 62.7 ms
   (71.6 ms in 2.2.0, over the 50 ms task budget in both), and the longest slice of a re-sort
-  after new data takes 14.8 ms (15.1 ms), medians of 11 processes. On Node 26 both are slower
-  than in 2.2.0, and are tracked for a later release: 102.0 ms against 82.5 ms, and 29.8 ms
-  against 21.9 ms, for the same time in all (at 100k rows neither shows).
+  after new data takes 14.8 ms (15.1 ms), medians of 11 processes. On Node 26 both read slower
+  than in 2.2.0 when 2.3.0 was released: 102.0 ms against 82.5 ms, and 29.8 ms against 21.9 ms,
+  for the same time in all. 2.4.0 found the cause of the first (not Node 26 but the sorts that
+  ran before it) and removed it; the second was not seen again in 2.3.0 or in 2.4.0, on either
+  Node: see "What changed in 2.4.0" above.
 - A `contains` filter keeps the folded text of its column's cells (lower case, NFC), so that a
   keystroke folds nothing, in one of two shapes. With ids, each row keeps an id (1 byte for up
   to 255 distinct texts, 2 up to 65,535, 4 above) into one folded string per distinct text, and
