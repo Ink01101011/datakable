@@ -35,13 +35,18 @@ you, what it costs, and what is still not better. The full list of changes is in
   no difference from 2.2.0 measurable (21 processes, measured again for this page).
 - **Columns of few long texts that share one string per text** (rows built from the same
   constants): the first `contains` keystroke takes 0.7 to 0.8 ms longer than in 2.3.0, and the
-  next 0.65 to 0.7 ms longer (2.25 ms against 1.59 ms at 100k rows). It is still faster than
-  2.2.0 (13.80 ms).
-- **A `contains` keystroke after a garbage collection** first builds the index of every row
-  again, which the table no longer keeps once a filter has removed rows (#135): about 0.4 ms at
-  100k rows. Three statuses with a text of its own in each of the last 3,000 rows: the second
-  keystroke takes 2.05 ms against 1.51 ms in 2.3.0 (3.39 ms in 2.2.0). Over six cities, where
-  no collection fell between the keystrokes, no difference is measurable.
+  next 0.6 to 0.7 ms longer (2.24 to 2.28 ms against 1.59 to 1.66 ms at 100k rows). It is still
+  faster than 2.2.0 (13.80 ms).
+- **The second `contains` keystroke after a garbage collection** first builds the index of every
+  row again, which the table no longer keeps once a filter has removed rows (#135, not #142):
+  about 0.4 ms at 100k rows. Over six cities shared by the rows it takes 2.00 to 2.03 ms against
+  1.52 to 1.57 ms in 2.3.0 (4.10 ms in 2.2.0); over three statuses with a text of its own in
+  each of the last 3,000 rows 2.05 to 2.10 ms against 1.51 to 1.61 ms (3.39 ms in 2.2.0). It
+  does not show over six cities built per row, all-distinct texts, texts built per row, or with
+  a sort active; the third keystroke takes as long as in 2.3.0, and every shape stays faster
+  than 2.2.0. Known and accepted for 2.4.0 (owner decision 2026-12-13), to be tracked in a
+  follow-up issue. Every shape and run:
+  [Performance](how-to-use/performance.md#budgets), "The second `contains` keystroke in 2.4.0".
 - **Search over columns that do not repeat within a block of rows** (about 3,300 distinct values
   per column over 100k rows): a keystroke reads 1 to 3 % higher than in 2.3.0, within the spread
   of the runs.
@@ -115,11 +120,13 @@ exact.
   from JSON 13.4 ms (38.1 and 27.6 ms); 18 characters 9.6 ms (12.7 and 12.9 ms); 56 characters
   6.7 ms (6.6 and 14.2 ms).
 - **Cost:** where the rows of a text share one string, the first keystroke takes 7.5 ms against
-  6.7 ms in 2.3.0 (2.2.0: 13.8 to 27.3 ms; `dd3ef91`). The next takes 2.25 ms against 1.59 ms
-  for 218 characters and 2.26 against 1.57 ms for 18 (2.2.0: 13.80 and 5.18 ms; 21 processes,
-  measured again for this page): 0.2 to 0.3 ms of that comes with this change, the rest is the
-  index of every row built again (#135, below). Over short texts (six cities) the run makes
-  neither the lookup nor its 1,024 slots, and no difference from 2.3.0 is measurable.
+  6.7 ms in 2.3.0 (2.2.0: 13.8 to 27.3 ms; `dd3ef91`). The next takes 2.24 to 2.28 ms against
+  1.59 to 1.66 ms for 218 characters and 2.26 to 2.28 against 1.57 to 1.63 ms for 18 (2.2.0:
+  13.80 and 5.18 ms; runs of 21 and 31 processes): 0.15 to 0.3 ms of that comes with this
+  change, likely because the second keystroke compiles the filter loop again with the lookup
+  inlined (about 0.1 ms longer; seen in V8's traces, not proven); the rest is the index of every
+  row built again (#135, below). Over short texts (six cities) the run makes neither the lookup
+  nor its 1,024 slots; the second keystroke there pays only #135's index built again (below).
   +139 to +159 B gzip; five size limits raised to the smallest step that fits, by owner decision
   (`dd3ef91`); making the lookup only for long texts changed the entries by -7 to +4 B.
 
@@ -145,15 +152,16 @@ as a page is between two interactions, and the promise covers the combinations t
 enforces (spec §9.3, owner decision; commit `b0797f9`).
 
 - **Gain:** at 100k rows, 0.38 MB less with any filter that removes rows, and a further 0.22 MB
-  when the filters keep 41k rows (`681145e`). 27 scenarios are enforced, reading 1.51 to 4.60 MB,
+  when the filters keep 41k rows (`681145e`). 27 scenarios are enforced, reading 1.51 to 4.61 MB,
   including a range filter with a sort by a text column of 100k distinct values and a one-word
-  query (4.60 MB), which 2.3.0 measured but did not enforce. See
+  query (4.58 to 4.61 MB; 4.62 MB run alone), which 2.3.0 measured but did not enforce. See
   [Performance](how-to-use/performance.md#budgets).
 - **Cost:** a `contains` keystroke that comes after a garbage collection builds the index of
   every row again first: about 0.4 ms (0.37 to 0.46) at 100k rows, measured against the same
   build with the index held as in 2.3.0 (21 processes, measured again for this page). The second
-  keystroke over three statuses with a text of its own in each of the last 3,000 rows takes
-  2.05 ms against 1.51 ms in 2.3.0. Sort, re-sort after new data, a search keystroke with the
+  keystroke takes 2.00 to 2.03 ms against 1.52 to 1.57 ms in 2.3.0 over six cities shared by the
+  rows, and 2.05 to 2.10 ms against 1.51 to 1.61 ms over three statuses with a text of its own
+  in each of the last 3,000 rows; accepted for 2.4.0, see "What is not better" above. Sort, re-sort after new data, a search keystroke with the
   sort on and a new range bound take as long as before at 100k and 500k rows (21 and 11
   processes, no difference measurable; `681145e`). +43 to +73 B gzip (`681145e`).
 - **Outside the promise** (measured, not enforced; `b0797f9`): range and `contains` filters with
@@ -198,7 +206,7 @@ The size limits and the current size of every entry are in
 | --- | --- | --- |
 | Sort by two text columns, 500k rows (chart and #139 section) | [`eval-data/2.4.0-node22.jsonl`](eval-data/2.4.0-node22.jsonl) | 2026-12-13, Node 22.22.3, 21 processes per version run in turn, load average 2.9 to 4.8 |
 | `contains` first keystroke (#142) | commit `dd3ef91` | Node 22, 31 processes |
-| `contains` second keystroke (#142, #135, #143) | `node scripts/perf/compare.mjs scripts/perf/contains-keystroke.mjs 21 v220=<2.2.0> v230=<2.3.0> head=packages/datakable -- <shape> 5` (shapes `e280`, `e3000`, `j50`, `j50k`, `c6`, `d6`); the share of #135 from a build of 2.4.0 with the index of every row held as in 2.3.0 | 2026-12-13, Node 22.22.3, 21 processes per build run in turn, load average 3.9 to 5.7 |
+| `contains` second keystroke (#142, #135, #143) | `node scripts/perf/compare.mjs scripts/perf/contains-keystroke.mjs 21 v220=<2.2.0> v230=<2.3.0> head=packages/datakable -- <shape> 5` (shapes `e280`, `e3000`, `j50`, `j50k`, `c6`, `d6`); the share of #135 from a build of 2.4.0 with the index of every row held as in 2.3.0 | 2026-12-13, Node 22.22.3, 21 processes per build run in turn, load average 3.9 to 5.7; the release review's runs of 21, 41 and 31 processes (load average 3.2 to 4.4); `c6` with 2.2.0, 21 processes (load average 2.9 to 3.1) |
 | Sort by a number and a text column on Node 26 | `node scripts/perf/compare.mjs scripts/perf/sort-two-columns.mjs 21 v220=<2.2.0> v230=<2.3.0> head=packages/datakable -- 500000 6 mixed` | 2026-12-13, Node 26.13.0, 21 processes, load average 4.3 to 5.0 |
 | Search keystrokes | commit `17c0bbc`, [Search](how-to-use/search.md#how-it-works) | Node 22, 11 processes |
 | Memory (#135) | commits `681145e`, `b0797f9`; [`budgets/memory.budget.test.ts`](../budgets/memory.budget.test.ts) | Node 22, 5 runs of the file; the two combinations outside the promise, made live in a scratch copy, 3 runs of the file and 3 of the #135 scenarios alone (2026-12-13) |

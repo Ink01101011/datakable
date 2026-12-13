@@ -19,8 +19,8 @@ Each point is checked by a test, a budget or a script in the repository.
 - **At most 5 MB of table state at 100,000 rows.** CI fails when a memory scenario (filters,
   sorts, searches, zero-config tables) keeps more than 5 MB beyond the data:
   [`budgets/memory.budget.test.ts`](../budgets/memory.budget.test.ts), 27 scenarios, the largest
-  reading 4.61 MB in 4 runs of `pnpm check:budgets` on 2.4.0 (taken one task after the scenario's last
-  step). The promise covers exactly
+  reading 4.58 to 4.61 MB across runs of `pnpm check:budgets` on 2.4.0 (4.62 MB run alone; taken
+  one task after the scenario's last step). The promise covers exactly
   those combinations; a sort by a string column of many distinct values together with a
   `contains` filter is outside it (5.08 to 5.14 MB with a second string sort column). The scenarios,
   their readings and what is outside the promise are listed in
@@ -29,10 +29,11 @@ Each point is checked by a test, a budget or a script in the repository.
   slices: the release gate (`pnpm check:budgets`) fails a longest task over 50 ms, and a type,
   sort or page response at 10k rows of 100 ms or more, under a 4x CPU throttle
   ([`budgets/interaction.budget.test.ts`](../budgets/interaction.budget.test.ts); shared CI runners
-  print these timings instead of failing on them). In 4 runs of `pnpm check:budgets` on 2.4.0, on
-  Node 22 (load average 2.8 to 5.6) the longest task read at most 45.9 ms (median of 5
-  processes): 29.0 to 29.9 ms sorting 100k rows by name, 43.3 to 45.9 ms for the first query
-  over 100k cells of 300 words.
+  print these timings instead of failing on them). In 16 runs of `pnpm check:budgets` on 2.4.0, on
+  Node 22 on a busy host (load average up to 6.3; each figure the median of 5 processes), the
+  longest task was the first query over 100k cells of 300 words, 42.3 to 50.4 ms: the margin to
+  the 50 ms budget is small, and one of the 16 runs failed it at 50.4 ms. Sorting 100k rows by
+  name read 28.6 to 29.9 ms.
 - **A bundle size that cannot creep.** Each entry point has a gzip size limit that CI enforces
   ([`scripts/size-limits.mjs`](../scripts/size-limits.mjs)); raising one needs a stated reason. In
   2.4.0, without React and the dependencies: 14.86 KB for `createTable` from `@datakable/core`,

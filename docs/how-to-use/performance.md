@@ -56,7 +56,7 @@ production mode, with the default preset, median of 5 runs of the file:
 | Zero-config 10-column table, filter + sort by a number column + two broad one-word keystrokes / sort only | 3.46 / 3.65 MB |
 | The same plus one 30-word column, filter + sort by a number column + two one-word keystrokes | 3.37 MB |
 | Zero-config 10-column table, range and `contains` filters + sort by a number column + two one-word keystrokes | 3.85 MB |
-| Zero-config 10-column table, range filter + sort by a string column of 100k distinct values + one one-word query | 4.60 MB |
+| Zero-config 10-column table, range filter + sort by a string column of 100k distinct values + one one-word query | 4.58 to 4.61 MB (4.62 MB run alone) |
 | One column of 30 / 100 words per cell, one-word queries | 2.08 / 2.49 MB |
 | Filter + sort by a number column + one-word queries over 4 columns of two- or three-word text, a broad / a selective query | 3.34 / 3.00 MB |
 | The same over one 30-word column, a broad / a selective query | 3.33 / 2.88 MB |
@@ -164,23 +164,41 @@ What changed in 2.4.0:
   row). Tables of the same data array still share it while one of them shows every row. The
   26 enforced scenarios then read 1.89 to 4.67 MB (1.93 to 4.74 MB before), read in the
   scenario's own task; read one task later, as the table above is, the 27 now enforced read
-  1.51 to 4.60 MB. That index costs a `contains` keystroke when a garbage collection has
+  1.51 to 4.61 MB. That index costs a `contains` keystroke when a garbage collection has
   taken it since the keystroke before: the keystroke builds it again first (one write per row,
-  0.6 to 0.75 ms over 100k rows in a build that timed it). Over 100k rows of three statuses
-  with a text of its own in each of the last 3,000 rows the second keystroke takes 2.05 ms against 1.51 ms in 2.3.0 (3.39 ms in 2.2.0), and
-  over 50 texts of 218 or 18 characters whose rows share one string per text 2.25 and 2.26 ms
-  against 1.59 and 1.57 ms (13.80 and 5.18 ms): of that, about 0.4 ms (0.37 to 0.46) is the
-  index built again (in another run of 21 processes, 2.11, 2.26 and 2.32 ms against 1.69, 1.89
-  and 1.86 ms for the same build with the index held as in 2.3.0), and on the shared texts 0.2 to 0.3 ms comes with #142's lookup (below). Where
-  no collection falls between the two keystrokes, as over six cities shared or built per row,
-  no difference is measurable (1.69 and 1.65 ms against 1.57 and 1.56 ms, ranges overlapping).
+  0.6 to 0.75 ms over 100k rows in a build that timed it).
+
+  **The second `contains` keystroke in 2.4.0** (the one place these figures are stated; other
+  pages refer here). The cost is #135's memory change, not #142: the index of every row is
+  built again, about 0.4 ms at 100k rows (0.37 to 0.46 ms; 0.42 to 0.44 ms in the release
+  review of 2026-12-13), measured as the difference from the same build with the index held as
+  in 2.3.0. It shows on the second keystroke:
+  - over six cities shared by the rows: 2.00 to 2.03 ms against 1.52 to 1.57 ms in 2.3.0
+    (4.10 ms in 2.2.0); the build with the index held reads 1.59 ms. The readings are bimodal:
+    in a run of 41 processes 2.4.0 read about 2.0 ms in 35 of them, 2.3.0 in none;
+  - over three statuses with a text of its own in each of the last 3,000 rows: 2.05 to 2.10 ms
+    against 1.51 to 1.61 ms (3.39 ms in 2.2.0);
+  - over 50 texts of 218 or 18 characters whose rows share one string per text: 2.24 to 2.28
+    and 2.26 to 2.28 ms against 1.59 to 1.66 and 1.57 to 1.63 ms (13.80 and 5.18 ms); there
+    0.15 to 0.3 ms more comes with #142's lookup (below).
+
+  It does not show (no difference from 2.3.0 measurable) over six cities built per row (1.55
+  to 1.65 ms against 1.49 to 1.56 ms), three statuses with a text of its own in the last 280
+  rows, all-distinct texts, 50 texts built per row (218 or 18 characters), or with a sort
+  active. The third keystroke takes as long as in 2.3.0 on every shape, and every shape stays
+  faster than 2.2.0. This cost is known and accepted for 2.4.0 (owner decision 2026-12-13) and
+  will be tracked in a follow-up issue. (Node 22.22.3, one keystroke 5 ms after the other,
+  medians of fresh processes run in turn for each build: runs of 21 processes at load average
+  3.9 to 5.7; the release review of 2026-12-13, runs of 21, 41 and 31 processes at load
+  average 3.2 to 4.4; and for six cities a run of 21 processes for this page, with 2.2.0, at
+  load average 2.9 to 3.1. `node scripts/perf/compare.mjs scripts/perf/contains-keystroke.mjs
+  21 v220=<a directory with datakable@2.2.0 installed> v230=<the same with 2.3.0>
+  head=packages/datakable -- c6 5`, with `d6`, `e280`, `e3000`, `j50`, `j50k`; the share of
+  each change from builds of 2.4.0 with that change reverted.)
+
   Copying the rows a filter lets through into an array of their own size costs nothing
   measurable there (a build without the copy read the same, in a run at load average 7.5 to
-  12.8). (Node 22, medians of 21 fresh processes run in turn for each build, one
-  keystroke 5 ms after the other, load average 3.9 to 5.7: `node scripts/perf/compare.mjs
-  scripts/perf/contains-keystroke.mjs 21 v230=<a directory with datakable@2.3.0 installed>
-  head=packages/datakable -- e3000 5`, with `j50`, `j50k`, `c6`, `d6`; the share of each
-  change from builds of 2.4.0 with that change reverted.) No other
+  12.8). No other
   interaction is slower: at 100k rows a sort by a string column of distinct values (longest
   task 11.8 ms against 11.7 ms before), adding a second string column to it (18.9 against
   18.8 ms), a re-sort after a new data array (23.6 against 24.4 ms), a one-word keystroke with
@@ -255,7 +273,8 @@ What changed in 2.3.0:
   (8 bytes per row and the strings), as every column did in 2.2.0.
 - A column of few texts (at most 64 among 1,024 cells read at pseudo-random rows) gets its ids
   within its first keystroke: over 100k rows of six cities that keystroke takes 4.3 ms
-  (9.0 ms in 2.2.0) and the next 1.1 ms (2.4 ms). Those are six strings shared by the
+  (9.0 ms in 2.2.0) and the next 1.1 ms (2.4 ms), both measured for 2.3.0 (2.4.0's second
+  keystroke there: see 2.4.0 above). Those are six strings shared by the
   rows; when each row holds a string of its own (built per row, or parsed from JSON), a lookup
   in a map reads the whole text on Node 22. Since 2.4.0 (#142) a column whose sampled texts are
   longer than 15 characters on average looks a row's text up first by its length and five of
@@ -267,12 +286,15 @@ What changed in 2.3.0:
   per row 8.2 ms (11.2 ms; 7.9 ms). Where the rows of a text share one string of 18 or 218
   characters, the first keystroke takes 0.7 to 0.8 ms longer than in 2.3.0 (7.5 ms against 6.7
   ms; 2.2.0: 13.8 and 27.3 ms). (Node 22, medians of 31 processes, one keystroke 5 ms after the
-  other, 2.4.0.) The next keystroke there takes 0.65 to 0.7 ms longer than in 2.3.0: 2.25 and
-  2.26 ms against 1.59 and 1.57 ms (2.2.0: 13.80 and 5.18 ms; 21 processes): about 0.4 ms is the
-  index of every row built again (#135, see 2.4.0 above), and 0.2 to 0.3 ms comes with the
-  lookup by five characters, although that keystroke looks no text up (every row has its id;
-  where the time goes was not found). Over six cities shared by the rows no difference is
-  measurable. If the
+  other, 2.4.0.) The next keystroke there takes 0.6 to 0.7 ms longer than in 2.3.0 (2.2.0:
+  13.80 and 5.18 ms; figures and runs in "The second `contains` keystroke in 2.4.0" above):
+  about 0.4 ms is the index of every row built again (#135), and 0.15 to 0.3 ms comes with the
+  lookup by five characters, although that keystroke looks no text up (every row has its id).
+  The likely cause, seen in V8's optimisation traces but not proven: the second keystroke
+  compiles the filter loop again, and with the lookup inlined into it that compile takes about
+  0.1 ms longer (1.38 to 1.46 ms against 1.29 to 1.33 ms, 5 processes each, release review of
+  2026-12-13). A column of short texts (six cities) makes no lookup; its second keystroke pays
+  only the index built again (see 2.4.0 above). If the
   1,024 cells show few texts in a column that holds many, the keystroke finds out before it filters: it looks at 2,048 rows of its run, in
   32 blocks of 64 rows spread over it, and with more than 512 distinct texts among them (one
   row in four) the column gives its ids up, answers from a folded string per row and leaves the
