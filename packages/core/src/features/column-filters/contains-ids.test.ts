@@ -2109,3 +2109,85 @@ describe('contains: few long texts, shared or a string of its own per row (#142,
     }
   })
 })
+
+// #143 (2.4.0): the ids of a column go from one byte per row to two at its 256th text and to four
+// at its 65,536th, in the keystroke's run or in the background work, wherever the sample put the
+// start. A column whose rare texts all sit in its last rows meets those texts last: the answers
+// on both sides of each step, during and after it, are those of the specification and of a
+// table that never filtered before.
+describe('contains: exact across the widths of the ids, rare texts in the last rows (#143)', () => {
+  /** 100k rows holding `texts` texts: three of them often, the others once each, last. */
+  const tail = (texts: number): R[] => {
+    const n = 100_000
+    return Array.from({ length: n }, (_, i) => ({
+      id: i,
+      n: i % 100,
+      c: i >= n - (texts - 3) ? `Note ${i} Xy` : `Common ${i % 3} Xy`,
+    }))
+  }
+  const cold = (data: R[], q: string) => {
+    const { t } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: q })
+    const got = ids(t)
+    t.destroy()
+    return got
+  }
+
+  for (const [texts, bytes] of [
+    [255, 1],
+    [256, 2],
+    [257, 2],
+    [65_535, 2],
+    [65_536, 4],
+    [65_537, 4],
+  ] as const) {
+    it(`${texts.toLocaleString('en-US')} texts: every keystroke as a cold table, ids of ${bytes} byte${bytes > 1 ? 's' : ''} or wider`, async () => {
+      fastClock()
+      const data = tail(texts)
+      expect(new Set(data.map((r) => r.c)).size).toBe(texts)
+      const { t, held } = probed(data)
+      const last = `note ${data.length - 1} x`
+      // Before the background work, in the middle of it, and after it.
+      for (const [q, wait] of [
+        ['e 9', 0],
+        ['e 99', 3],
+        [last, 0],
+        ['XY', 60_000],
+        ['e 999', 0],
+        [last, 0],
+        ['on 2', 0],
+        ['zz', 0],
+      ] as const) {
+        t.setColumnFilter('c', { type: 'contains', value: q })
+        const got = ids(t)
+        expect(got).toEqual(want(data, q))
+        expect(got).toEqual(cold(data, q))
+        if (wait) await turn(wait)
+      }
+      const f = held()[0] as Shape
+      // Every text has its id, in an array wide enough for the last of them.
+      expect(f.ids).toBeDefined()
+      expect(f.texts).toHaveLength(texts + 1)
+      expect((f.ids as Uint8Array).BYTES_PER_ELEMENT).toBeGreaterThanOrEqual(bytes)
+      const at = (f.ids as Uint8Array)[data.length - 1] as number
+      expect(f.texts[at]).toBe(`note ${data.length - 1} xy`)
+      t.destroy()
+    })
+  }
+
+  it('the rows changed in place and handed over in a new array: read again, on both sides of 256 texts', () => {
+    const data = tail(255)
+    const { t } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: 'e 9' })
+    expect(ids(t)).toEqual(want(data, 'e 9'))
+    // Two more texts, in rows that held a frequent one: 257 texts.
+    ;(data[10] as R).c = 'Fresh 9 Xy'
+    ;(data[11] as R).c = 'Fresh 99 Xy'
+    const next = data.slice()
+    t.setOptions({ data: next })
+    expect(ids(t)).toEqual(want(next, 'e 9'))
+    t.setColumnFilter('c', { type: 'contains', value: 'fresh 9' })
+    expect(ids(t)).toEqual([10, 11])
+    t.destroy()
+  })
+})

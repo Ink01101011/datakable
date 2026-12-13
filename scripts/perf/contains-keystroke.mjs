@@ -5,7 +5,9 @@
 // parsed from JSON first (every cell a flat string of its own). Prints one JSON line: the first,
 // second and third keystroke in ms (the table waits `settle` ms between them, so background work
 // is done), and per keystroke the hit count and a hash of the ordered row ids (two versions must
-// agree on them). No forced gc before a timed interaction.
+// agree on them). No forced gc before a timed interaction. (A keystroke after a long wait is
+// slower on a busy host, about threefold after 200 ms on the one #143 was measured on: the
+// shapes that get their ids in the first keystroke leave no background work, a settle of 5 will do.)
 // Compare versions with scripts/perf/compare.mjs (interleaved fresh processes, medians):
 //   node scripts/perf/compare.mjs scripts/perf/contains-keystroke.mjs 11 v220=<dir> \
 //     head=packages/datakable -- l50
@@ -50,8 +52,7 @@ const few = (k, len, shared) => {
 
 /** The three keystrokes: texts start with `t<number> `, so one text in ten matches the first. */
 const TYPED = ['7', 't7', 't7 ']
-const NEEDLES = { d6: ['k', 'ko', 'kok'], c6: ['k', 'ko', 'kok'] }
-for (const s of ['x0', 'e3000', 'e280']) NEEDLES[s] = ['7', '77', '777']
+const NEEDLES = { d6: ['k', 'ko', 'kok'], c6: ['k', 'ko', 'kok'], x0: ['7', '77', '777'] }
 
 /** Per shape: the cell of row `i`. Texts are drawn at pseudo-random, not in a cycle. */
 const SHAPES = {
@@ -80,21 +81,38 @@ const SHAPES = {
     const p = pool(50, 218)
     return (i) => (mix(i + 7) & 1 ? p[mix(i) % 50][2] : own(p[mix(i) % 50]))
   },
-  // Many distinct texts: every row its own (`x0`), 20,000 texts drawn at random (`y20000`), and
-  // 2,000 long ones (`l2000`).
+  // Many distinct texts: every row its own (`x0`), 2,000 long ones (`l2000`), and `y<k>` below.
   x0: () => (i) => `user${i}.${WORDS[i % 9]}@example.com`,
-  y20000: () => {
-    const p = pool(20_000, 24)
-    return (i) => own(p[mix(i) % 20_000])
-  },
   l2000: () => few(2000, 218),
-  // Three shared statuses and a text of its own in each of the last 3,000 (or 280) rows.
-  e3000: () => (i) => (i >= N - 3000 ? `note ${i} ${WORDS[i % 9]}` : STATUS[mix(i) % 3]),
-  e280: () => (i) => (i >= N - 280 ? `note ${i} ${WORDS[i % 9]}` : STATUS[mix(i) % 3]),
 }
+/**
+ * Three shared statuses and `k` rows with a text of their own (#143), `<where><k>`: the last
+ * rows (`e3000`, `e280`), the first (`b280`), the middle ones (`m280`), spread evenly (`v280`).
+ */
+const RARE = {
+  e: (k) => (i) => i >= N - k,
+  b: (k) => (i) => i < k,
+  m: (k) => (i) => i >= (N - k) >> 1 && i < (N + k) >> 1,
+  v: (k) => (i) => Math.floor(((i + 1) * k) / N) > Math.floor((i * k) / N),
+}
+const rare = /^([ebmv])(\d+)(?:_(\d))?(i)?$/.exec(shape)
+if (rare) {
+  const is = RARE[rare[1]](Number(rare[2]))
+  const often = [...STATUS, ...CITIES].slice(0, Number(rare[3] ?? 3))
+  // `i` (as in `e280i`): row 50 holds a text of its own too and the needles match a status, so
+  // the loop has met a new text and a match before V8 compiles it. What is left to throw the
+  // compiled loop away in the first keystroke is the ids getting wider.
+  const early = rare[4] ? 50 : -1
+  SHAPES[shape] = () => (i) =>
+    is(i) || i === early ? `note ${i} ${WORDS[i % 9]}` : often[mix(i) % often.length]
+  NEEDLES[shape] = rare[4] ? ['p', 'pe', 'pen'] : ['7', '77', '777']
+}
+// `y<k>`: `k` texts of 24 characters drawn at random, a string of its own per row.
+const drawn = /^y(\d+)$/.exec(shape)
+if (drawn) SHAPES[shape] = () => few(Number(drawn[1]), 24)
 
 const make = SHAPES[shape]
-if (!make) throw new Error(`shape: one of ${Object.keys(SHAPES).join(', ')}`)
+if (!make) throw new Error(`shape: one of ${Object.keys(SHAPES).join(', ')}, [ebmv]<k>, y<k>`)
 const cell = make()
 let data = Array.from({ length: N }, (_, i) => ({ id: i, c: cell(i) }))
 if (json) data = JSON.parse(JSON.stringify(data))
