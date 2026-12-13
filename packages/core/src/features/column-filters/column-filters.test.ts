@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Diagnostic } from '../../diagnostics/types'
+import { defineFeature } from '../../feature/define'
+import type { AnyFeature } from '../../feature/types'
 import { createTable } from '../../table/create-table'
 import { columnFilters } from './index'
 
@@ -185,6 +187,37 @@ describe('columnFilters: state and API', () => {
     const a = t.getRowModel()
     expect(t.getRowModel()).toBe(a)
     expect(a.filteredCount).toBe(5)
+  })
+
+  // #135: the rows that pass are counted while they are written, into an array sized for all of
+  // them. What the step returns (and the step memo, the next step and the row model then keep) is
+  // an array of its own size: a filter keeping 2 rows of 100k kept 0.38 MB for them.
+  it('the output owns a buffer of its own size, whatever the input size', () => {
+    const data = Array.from({ length: 1000 }, (_, i) => ({ ...(rows[i % 5] as R), id: i }))
+    let seen: Uint32Array | undefined
+    const spy = defineFeature({
+      name: 'spy',
+      stage: 'sort',
+      initialState: () => ({}),
+      createApi: () => ({}),
+      rowModel: (indices) => {
+        seen = indices
+        return indices
+      },
+    }) as AnyFeature
+    const t = createTable({
+      data,
+      columns: COLUMNS,
+      features: [columnFilters(), spy],
+      onDiagnostic,
+    })
+    for (const value of ['ada', 'a', 'no such name', undefined]) {
+      ;(t as unknown as Api).setColumnFilter('name', value && { type: 'contains', value })
+      const count = data.filter((r) => !value || r.name?.toLowerCase().includes(value)).length
+      expect(t.getRowModel().filteredCount).toBe(count)
+      expect(seen).toHaveLength(count)
+      expect(seen?.buffer.byteLength).toBe(4 * count)
+    }
   })
 })
 

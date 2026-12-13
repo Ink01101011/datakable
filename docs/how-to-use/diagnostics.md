@@ -397,7 +397,7 @@ console.log(table.explain().traced, table.explain().ms)
   interceptors and emitting your own codes.
 - [Columns and row keys](columns-and-row-keys.md) — `sensitive` columns and `rowKey`.
 - [Performance](performance.md) — `DK_PERF_HINT` and the tracer's cost.
-- [`@datakable/core` diagnostics](../../packages/core/README.md#diagnostics)
+- [`@datakable/core` diagnostics](../packages/core.md#diagnostics)
 - [Report diagnostics to an error tracker](../examples/error-reporting.md) and [a logging
   interceptor](../examples/logging-interceptor.md) — recipes.
 - [Diagnostics have no text in production](../how-to-fix/diagnostics-without-text-in-production.md)

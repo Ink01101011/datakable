@@ -391,12 +391,14 @@ export const WORD_INDEX = { cap: 2_097_152, row: 14, codes: 65_536 }
  * headers, its emptied items). #136, ex-search 2.2.0: an engine with a word index retains 1.5 to 2.6
  * KB more than its index data at 1,024 to 4,096 rows and 4.0 KB at 8,192 to 16,384 rows (the
  * former 1.5 KB was hidden by the old estimate's 27 % over-count of short cells). Over 100k rows the kept
- * blocks of four shapes retained 5 to 22 % less than they were counted (`keptBytes`).
+ * blocks of four shapes retained 5 to 22 % less than they were counted (`keptBytes`). X230,
+ * ex-search 2.3.0: an engine made with `immutableData` retains what one without it does (ten
+ * shapes of 50,000 rows, word-index.gc.test.ts: within 0.2 KB of it, each read second).
  */
 export const ENGINE_BYTES = 4096
 
 /**
- * At least the bytes ex-search's word index (2.1.1, unchanged in 2.2.0) keeps for a cell `v`
+ * At least the bytes ex-search's word index (2.1.1, unchanged in 2.2.0 and 2.3.0) keeps for a cell `v`
  * (`buildWordIndex`), from its whitespace (`\s`, ex-search's set) and length: a varint header, the
  * first word's start, per later word its distance from the previous start plus the gap when it is
  * longer than one character, and the trailing whitespace length, each one byte up to 63
@@ -413,7 +415,7 @@ export const wordIndexBytes = (v: string): number => {
   return ws && ws + 2 + (v.length >> 6)
 }
 
-/** One of ex-search 2.2's dictionaries (its private `_dicts`): one id per row, the distinct texts. */
+/** One of ex-search's dictionaries (2.2, its private `_dicts`): one id per row, the distinct texts. */
 type Dict = { readonly ids: ArrayBufferView; readonly texts: readonly (string | null)[] }
 
 /**
@@ -447,6 +449,18 @@ export const keptBytes = (engine: ExSearch<Item>, counted: readonly number[]): n
   }
 }
 
+/**
+ * The keys (of `keys`) ex-search still reads from a row of a kept engine once its first search
+ * ran: those without a dictionary. A key with one is scored from its ids alone (`fixed`: ex-search
+ * 2.3's `immutableData`; read from the engine like {@link keptBytes} does, pinned by
+ * dicts-shape.test.ts), and no cell of it is read again. An ex-search without the option (2.2)
+ * has no `fixed`: every key.
+ */
+export const unfixed = (engine: ExSearch<Item>, keys: readonly number[]): number[] =>
+  keys.filter(
+    (k) => (engine as unknown as { _dicts?: { fixed?: unknown }[] })._dicts?.[k]?.fixed !== true,
+  )
+
 function exSearchMatcher(
   keys: readonly Key[],
   at: (k: number, r: number) => string,
@@ -470,6 +484,8 @@ function exSearchMatcher(
     // DataKable re-ranks with exact scores and an index tie-break; tim keeps ex-search's own pass
     // stable and avoids radix's score quantisation.
     sortAlgorithm: 'tim' as const,
+    // ex-search 2.3: no row of an engine's data changes while it has it (`Engine`).
+    immutableData: true,
   }
   // A one-word query is measured against the whole value and each of its words, the best wins: a
   // typo of one word of a multi-word cell matches (#10). ex-search's `fuzzyMode: 'word'` does it
@@ -484,12 +500,31 @@ function exSearchMatcher(
    * emptied, it keeps no element store). ex-search 2.1 read a row once per key and again for each
    * result (2.2: once): a plain object was read about twice as fast as a Proxy building each item
    * on read (and an array would keep 8 bytes per row); items from offset 0 up keep fast elements.
+   *
+   * X230, `immutableData` (ex-search 2.3, set in `base`): an engine's dictionaries are `fixed`. A
+   * key with one is scored from the ids its first search made, no cell of it is read again, and a
+   * row is read only for its other keys and to copy a hit. An engine made per call searches once,
+   * with every row it matches in place: it reads each cell once, for the ids, instead of twice.
+   * The engine of a kept block saw every row of the block on its first search; a later call
+   * gives a row an item of `i` and the keys without a dictionary (`fill`), and neither reads nor
+   * folds the cells of the others. That is sound because an index, and the engines in it, belong
+   * to one data array (search.ts `indexFor`): a row that is edited, added, removed or moved
+   * reaches the table in a new array, which gets a new index and new engines. A row changed in
+   * place in the SAME array is not supported (DK_DATA_MUTATED), with or without the option: the
+   * hashes, the kept scores and the word index are of the old texts too, until a new array.
+   * ex-search 2.2 ignores the option (`unfixed` then lists every key).
    */
-  type Engine = { items: Item[]; engine: ExSearch<Item> }
+  type Engine = {
+    items: Item[]
+    engine: ExSearch<Item>
+    /** A kept engine: the keys an item is given (`fixedKeys`). Not set: every key. */
+    fill?: readonly number[]
+  }
   const engine = (length: number, fuzzyMode: 'value' | 'word'): Engine => {
     const items = { length } as unknown as Item[]
     return { items, engine: new ExSearch<Item>({ ...base, fuzzyMode }).setData(items) }
   }
+  const every = keys.map((_, k) => k)
   /** What the block being read keeps, in bytes (`run` with `count`): see {@link keptBytes}. */
   let counted: number[] = []
   /**
@@ -499,7 +534,7 @@ function exSearchMatcher(
    * key) and 16 per 64 cells (by position in the engine's data) with any (to the engine's).
    */
   const run = (
-    { items, engine }: Engine,
+    { items, engine, fill = every }: Engine,
     rows: Uint32Array,
     read: Uint32Array,
     start: number,
@@ -510,7 +545,7 @@ function exSearchMatcher(
     for (let j = 0; j < read.length; j++) {
       const r = read[j] as number
       const o = { i: r } as Record<string, string | number>
-      for (let k = 0; k < keys.length; k++) {
+      for (const k of fill) {
         const v = at(k, r)
         o[(keys[k] as Key).name] = v
         const c = count && wordIndexBytes(v)
@@ -547,10 +582,13 @@ function exSearchMatcher(
   // `wordIndexBytes`). Only word matching has blocks: one word engine per block of rows, made on
   // first use; a block's words are split in one slice (§9.1) the first time a one-word query
   // matches there, and later keystrokes over this data version split nothing. Never `updateConfig`
-  // on it: that drops the index. #136: from ex-search 2.2 an engine whose data has 1,024 rows or
-  // more keeps, for a key whose texts repeat (one distinct text per 16 rows at most), a dictionary
-  // instead of that key's words (one id per row, each distinct text scored once per query): found
-  // on its first search, which reads every row of the block here, and counted by `keptBytes`.
+  // on it: that drops the index. #136: from ex-search 2.2 an engine keeps, for a key whose texts
+  // repeat, a dictionary instead of that key's words (one id per row, each distinct text scored
+  // once per query): found on its first search, which reads every row of the block here, and
+  // counted by `keptBytes`. ex-search 2.3 judges a key by the rows present at that search, not by
+  // the length of the data: 1,024 rows or more, in at least one slot in eight, and one distinct
+  // text per 16 of them at most (ex-search-2.3.test.ts pins it). Every row of a kept block is
+  // present then, so a block gets the dictionaries 2.2 gave it.
   // R F1: what is kept grows with the text, not the row count, so a block is kept only while the
   // total stays within what `WORD_INDEX` leaves the indexes of this data version. One that would go over it is
   // `null`: each call matches its rows with an engine of its own, its index built over those rows
@@ -570,9 +608,14 @@ function exSearchMatcher(
     (!blocks[b] && (rowsKept < 0 || kept + (rowsKept ? (kept / rowsKept) * length(b) : 0) > cap()))
   const match: Matcher = (b, rows, q) => {
     const start = b * size
-    // Whole values: an engine per call over its rows alone, row `rows[j]` at `j` (`start` -1) (#136:
-    // ex-search 2.2 finds its dictionaries by the length of its data, so an engine over every row,
-    // or over a block, would build them, one id per row and key, from the few rows filled in).
+    // Whole values: an engine per call over its rows alone, row `rows[j]` at `j` (`start` -1): its
+    // dictionaries are those of the rows it matches (1,024 or more, as ex-search 2.3 counts the
+    // rows present). X230, measured on ex-search 2.3.0 (100k rows, 3 keys, two of them repeating,
+    // runs of 1,024 rows, Node 22, median of 11 processes): an engine reused from call to call
+    // (`setData` per call) takes as long (23.3 against 23.4 ms, 12.8 against 12.7 ms), and one
+    // engine over every row, filled for the call, about twice as long (41.8 and 26.1 ms: it finds
+    // no dictionary in a first search with holes and never looks again, and reads a sparse
+    // array-like). `immutableData` on the engine per call: 20.7 against 22.5 ms, 10.9 against 12.4.
     if (!words(q)) return run(engine(rows.length, 'value'), rows, rows, -1, q)
     const known = blocks[b]
     if (known) return run(known, rows, rows, start, q)
@@ -584,7 +627,10 @@ function exSearchMatcher(
     const hits = run(k, rows, read, start, q, true)
     const bytes = keptBytes(k.engine, counted)
     const fits = kept + bytes <= cap()
-    if (fits) kept += bytes
+    if (fits) {
+      kept += bytes
+      k.fill = unfixed(k.engine, every)
+    }
     rowsKept = fits ? rowsKept + length(b) : -1
     blocks[b] = fits ? k : null
     return hits

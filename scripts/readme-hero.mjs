@@ -5,7 +5,9 @@
 // The font is Patrick Hand (SIL OFL 1.1, docs/assets/fonts/PatrickHand-OFL.txt), a subset made with
 // fonttools: `pyftsubset PatrickHand-Regular.ttf --unicodes="U+0020-007E,U+00B7,U+00D7,U+2013,
 // U+2014,U+2026,U+2190-2193,U+2248" --name-IDs='*' --no-hinting --desubroutinize`. The SVGs embed
-// it as base64; rsvg-convert finds it through a temporary fontconfig file. No dependencies.
+// it as base64; rsvg-convert finds it through a temporary fontconfig file. Each PNG is then
+// quantized to 256 colours by docs/assets/quantize_png.py (python3 with Pillow): about 300 KB
+// instead of 830 KB, with no visible difference (#144). No npm dependencies.
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -15,6 +17,7 @@ const root = new URL('../', import.meta.url)
 const DATA = 'docs/eval-data/2.3.0-node22.jsonl'
 const ASSETS = 'docs/assets'
 const FONT = `${ASSETS}/fonts/PatrickHand-Regular-subset.ttf`
+const QUANTIZE = new URL(`${ASSETS}/quantize_png.py`, root).pathname
 const OLD = '2.2.0'
 const NEW = '2.3.0@9dead7a'
 
@@ -182,6 +185,12 @@ try {
     )
     if (r.status !== 0) {
       console.error(`readme-hero: rsvg-convert failed for ${file}.svg (is it installed?)`)
+      process.exitCode = 1
+      continue
+    }
+    const q = spawnSync('python3', [QUANTIZE, out(`${file}.png`).pathname], { stdio: 'inherit' })
+    if (q.status !== 0) {
+      console.error(`readme-hero: quantizing ${file}.png failed (python3 with Pillow installed?)`)
       process.exitCode = 1
     }
   }

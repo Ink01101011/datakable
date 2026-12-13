@@ -36,6 +36,7 @@ import { collationRanks, type RankState } from './ranks'
 import {
   chooseAuto,
   hasExsorted,
+  type IntKeys,
   intKeys,
   needsIntKeys,
   sortIntKeys,
@@ -241,8 +242,10 @@ class SortFnFailed {
  * — or a column's `sortFn` / `sortBy`. Never touches the data: a copy of the index array is sorted.
  *
  * `algorithm: 'auto'` (default) picks per sort from one O(n) scan (§6.4): exsorted tim / counting /
- * radix for a single column of safe-integer keys (numbers, `Date`s), native `Array.prototype.sort`
- * (stable) for strings, floats, multi-column and `sortFn`. Every choice gives the same stable order.
+ * radix for a single column of safe-integer keys (numbers, `Date`s, the collation ranks of a
+ * string column from 10,000 rows) and for several string columns by their ranks, one pass per
+ * column (#139); native `Array.prototype.sort` (stable) for strings below 10,000 rows, floats, other
+ * multi-column sorts and `sortFn`. Every choice gives the same stable order.
  * `sorting({ algorithm })` or a column's `sortAlgorithm` overrides it; `debug: true` reports each
  * choice (`DK_SORT_STRATEGY`).
  */
@@ -502,14 +505,11 @@ export const sorting = (opts: SortingOptions = {}) => {
         const cmps = entries.map((e, k) => {
           const fn = e.sortFn
           if (!fn) {
-            return defaultIndexComparator(
-              // Ranks are kept narrow (#135); a comparator reads them as a Float64Array copy made
-              // for this sort: one kind of array, like an all-number column (R2 N3).
-              e.ranks ? new Float64Array(e.ranks) : e.values,
-              e.desc,
-              getCollator(ctx.emit),
-              !!e.ranks,
-            )
+            // Ranks are kept narrow (#135); a comparator reads them as a Float64Array copy made
+            // for this sort, NaN for a missing value: an all-number column to it (R2 N3, #139).
+            const v = e.ranks && new Float64Array(e.ranks)
+            if (v) for (let i = v.length; i--; ) v[i] ||= Number.NaN
+            return defaultIndexComparator(v ?? e.values, e.desc, getCollator(ctx.emit))
           }
           const guarded: SortFn = (a, b) => {
             try {
@@ -555,6 +555,22 @@ export const sorting = (opts: SortingOptions = {}) => {
         }
         if (exsorted === false) return native('exsorted unavailable')
         const by = fromColumn ? 'column sortAlgorithm' : 'sorting({ algorithm })'
+        /** One stable pass over `rows` by the integer keys of `e`, the algorithm chosen per pass. */
+        const pass = (e: (typeof entries)[number], rows: Uint32Array, keys?: IntKeys) => {
+          keys ??= intKeys(e.values, rows, e.desc, e.ranks) as IntKeys
+          const choice = chooseAuto(keys)
+          algorithm = choice.algorithm
+          reason = `auto-${ranked ? 'ranked-' : ''}${choice.reason}`
+          return sortIntKeys(keys, choice.algorithm, ranked)
+        }
+        // Every column by its collation ranks (#139): one pass per column, the last column first.
+        // Each pass keeps the order of the one before among equal keys, so the result is the order
+        // of comparing column by column, without a comparator call per comparison.
+        if (want === 'auto' && entries.length > 1 && entries.every((e) => e.ranks)) {
+          let out = indices
+          for (let k = entries.length; k--; ) out = pass(entries[k] as typeof primary, out)
+          return out
+        }
         // Integer keys: a single column with the default comparator (§6.4).
         const single = entries.length === 1 && !primary.sortFn
         const keys =
@@ -584,10 +600,7 @@ export const sorting = (opts: SortingOptions = {}) => {
             single ? 'not-safe-int' : entries.length > 1 ? 'multi-column' : 'custom sortFn',
           )
         }
-        const choice = chooseAuto(keys)
-        algorithm = choice.algorithm
-        reason = `auto-${ranked ? 'ranked-' : ''}${choice.reason}`
-        return sortIntKeys(keys, choice.algorithm, ranked)
+        return pass(primary, indices, keys)
       }
       const native = (why: string) => {
         algorithm = 'native'

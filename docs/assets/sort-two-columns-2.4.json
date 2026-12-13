@@ -1,0 +1,39 @@
+{
+  "title": [
+    "Same 500,000 rows. Same sort by name, then city.",
+    "DataKable 2.4 does it in 31 ms, not 111."
+  ],
+  "unit": "longest task, ms (lower is better)",
+  "max": 150,
+  "bars": [
+    {
+      "label": "2.2.0",
+      "value": 89.01,
+      "display": "89.0 ms",
+      "cost": "age, then name: 98.7 ms"
+    },
+    {
+      "label": "2.3.0",
+      "value": 111.02,
+      "display": "111.0 ms",
+      "role": "before",
+      "cost": "age, then name: 128.2 ms",
+      "note": "over the 50 ms\ntask budget"
+    },
+    {
+      "label": "2.4.0",
+      "value": 30.6,
+      "display": "30.6 ms",
+      "role": "after",
+      "cost": "age, then name: 99.8 ms"
+    }
+  ],
+  "alt": "Bar chart: at 500,000 rows, adding the city to a sort by name takes one task of 89.0 ms in DataKable 2.2.0, 111.0 ms in 2.3.0 and 30.6 ms in 2.4.0. A sort by age, then name, in the same runs: 98.7 ms, 128.2 ms and 99.8 ms.",
+  "setup": "500k rows, 6 cities · Node 22.22.3, production · median of 21 processes",
+  "measured": "2026-12-13",
+  "source": "docs/eval-data/2.4.0-node22.jsonl",
+  "accent": "#4493F8",
+  "accent_light": "#0969DA",
+  "font": "Patrick Hand",
+  "wordmark": ["Data", "Kable"]
+}

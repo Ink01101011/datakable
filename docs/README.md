@@ -7,9 +7,10 @@ problem becomes a diagnostic with a stable `DK_*` code, the exact location and a
 is the central index of the docs: every guide, example and troubleshooting page is linked from
 here.
 
-**New in 2.3:** faster search keystrokes, less memory for string sorts and `contains` filters, and
-more combinations held to the 5 MB memory budget, with no API change and nothing to do on
-upgrade. See [What's new in 2.3](whats-new-in-2.3.md).
+**New in 2.4:** a sort by two text columns more than three times faster than in 2.3.0, a faster
+first `contains` keystroke over a few long texts, faster search where values repeat, and less
+memory with a filter, with nothing to do on upgrade. See [What's new in 2.4](whats-new-in-2.4.md)
+(and [2.3](whats-new-in-2.3.md)).
 
 ## What you can rely on
 
@@ -17,26 +18,32 @@ Each point is checked by a test, a budget or a script in the repository.
 
 - **At most 5 MB of table state at 100,000 rows.** CI fails when a memory scenario (filters,
   sorts, searches, zero-config tables) keeps more than 5 MB beyond the data:
-  [`budgets/memory.budget.test.ts`](../budgets/memory.budget.test.ts), 26 scenarios, the largest
-  reading 4.73 MB. The scenarios, their readings and the combinations not held yet (#135) are
-  listed in [Performance](how-to-use/performance.md#budgets).
+  [`budgets/memory.budget.test.ts`](../budgets/memory.budget.test.ts), 27 scenarios, the largest
+  reading 4.58 to 4.61 MB across runs of `pnpm check:budgets` on 2.4.0 (4.62 MB run alone; taken
+  one task after the scenario's last step). The promise covers exactly
+  those combinations; a sort by a string column of many distinct values together with a
+  `contains` filter is outside it (5.08 to 5.14 MB with a second string sort column). The scenarios,
+  their readings and what is outside the promise are listed in
+  [Performance](how-to-use/performance.md#budgets).
 - **No task over 50 ms.** Building the search index and sorting strings at 100k rows run in
   slices: the release gate (`pnpm check:budgets`) fails a longest task over 50 ms, and a type,
   sort or page response at 10k rows of 100 ms or more, under a 4x CPU throttle
   ([`budgets/interaction.budget.test.ts`](../budgets/interaction.budget.test.ts); shared CI runners
-  print these timings instead of failing on them). In 22 runs of the 2.3.0 release gate on
-  Node 22 the longest task read at most 49 ms (median of 5 processes): 31 to 34 ms sorting
-  100k rows by name, 42 to 49 ms for the first query over 100k cells of 300 words.
+  print these timings instead of failing on them). In 16 runs of `pnpm check:budgets` on 2.4.0, on
+  Node 22 on a busy host (load average up to 6.3; each figure the median of 5 processes), the
+  longest task was the first query over 100k cells of 300 words, 42.3 to 50.4 ms: the margin to
+  the 50 ms budget is small, and one of the 16 runs failed it at 50.4 ms. Sorting 100k rows by
+  name read 28.6 to 29.9 ms.
 - **A bundle size that cannot creep.** Each entry point has a gzip size limit that CI enforces
   ([`scripts/size-limits.mjs`](../scripts/size-limits.mjs)); raising one needs a stated reason. In
-  2.3.0, without React and the dependencies: 14.81 KB for `createTable` from `@datakable/core`,
-  36.29 KB for `<DataTable />` with every feature
+  2.4.0, without React and the dependencies: 14.86 KB for `createTable` from `@datakable/core`,
+  36.61 KB for `<DataTable />` with every feature
   ([all entries](how-to-use/performance.md#budgets)).
 - **Exact results.** What the table caches between keystrokes and data versions (search scores
   and words, collation ranks, `contains` folds) is tested against a table computed from scratch,
-  over randomised sequences of edits. The search engine upgrade is tested against results
+  over randomised sequences of edits (`pnpm test`: 2,966 tests in 184 files on 2.4.0). The search engine upgrade is tested against results
   recorded with the previous version
-  ([`ex-search-2.2.test.ts`](../packages/core/src/features/search/ex-search-2.2.test.ts)).
+  ([`ex-search-2.3.test.ts`](../packages/core/src/features/search/ex-search-2.3.test.ts)).
 - **Typed, documented diagnostics.** Every `DK_*` code has a section in the
   [diagnostics reference](how-to-fix/errors.md) with a real example, and a test fails when
   one is missing. Type errors are checked by type tests (`*.test-d.ts`).
@@ -120,7 +127,7 @@ The diagnostics reference and the type-error guide used to live at `docs/errors.
 
 ## Package reference
 
-Each package README is the API reference for that package:
+Each package README says what the package is and starts you off:
 
 - [`datakable`](../packages/datakable/README.md) — the main entry: `createTable` with the default
   feature preset (no React), and `useDataTable` and `<DataTable />` on `datakable/react`.
@@ -129,14 +136,16 @@ Each package README is the API reference for that package:
 - [`@datakable/core`](../packages/core/README.md) — the headless, framework-agnostic table store,
   features, diagnostics and `explain()`.
 
-The READMEs keep one example per topic; the full notes they link to are the
+The API reference of each package, with an example per topic, is the
 [`datakable` reference](packages/datakable.md), the [`@datakable/react` reference](packages/react.md)
-and the [`@datakable/core` reference](packages/core.md). Working on the repository itself (commands,
+and the [`@datakable/core` reference](packages/core.md); the READMEs keep their first examples and
+link every other topic there. Working on the repository itself (commands,
 conventions, releasing): [Contributing](contributing.md).
 
 DataKable follows semantic versioning from 1.0: a breaking change to the public API, including a
 `DK_*` code's meaning, ships only in a new major version. `core`, `react` and `datakable` always
-share one version. What each release changed: [What's new in 2.3](whats-new-in-2.3.md), and the
+share one version. What each release changed: [What's new in 2.4](whats-new-in-2.4.md),
+[What's new in 2.3](whats-new-in-2.3.md), and the
 [changelog](../packages/datakable/CHANGELOG.md).
 
 ## Contributing to the docs

@@ -116,7 +116,7 @@ export function UsersTable({ users }: { users: User[] }) {
   write it with its `replace` / `navigate({ replace: true })` instead of `window.history`.
 - **Back button history:** use `pushState` for sort and page changes, `replaceState` for typing.
 - **Only one slice:** control just `sorting`, and use `initialState` for the rest (the
-  [controlled state example](../../packages/datakable/README.md#controlled-state)).
+  [controlled state example](../packages/datakable.md#controlled-state)).
 - **Server rendering:** parse the same query on the server and pass it as `initialState`; client
   features filter, search and sort the server HTML ([Next.js](nextjs-ssr.md)).
 - **Server data:** with a `fetcher`, the same controlled slices drive the requests
@@ -124,7 +124,7 @@ export function UsersTable({ users }: { users: User[] }) {
 
 ## See also
 
-- [Controlled state](../../packages/datakable/README.md#controlled-state) in `datakable`.
+- [Controlled state](../packages/datakable.md#controlled-state) in `datakable`.
 - [`@datakable/react`](../../packages/react/README.md#usedatatable) — `state` and
   `onStateChange` are synced on every render.
 - [Controlled state](../how-to-use/state.md#controlled-state) — the guide.

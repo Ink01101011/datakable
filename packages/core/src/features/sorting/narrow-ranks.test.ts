@@ -10,8 +10,9 @@ import { sorting } from './sorting'
 
 // #135: collation ranks are kept at the narrowest width for the column's distinct count (1, 2 or 4
 // bytes per row, was 8), a missing value keyed by the width's largest value. Every sort path that
-// reads them (auto's integer keys: counting / tim; multi-column: the native comparator; the shared
-// rank array across directions) must give the order of the default comparator.
+// reads them (auto's integer keys: counting / tim; multi-column: a pass of integer keys per string
+// column since #139, the native comparator with a number column; the shared rank array across
+// directions) must give the order of the default comparator.
 
 let seen: Diagnostic[]
 beforeEach(() => {
@@ -132,9 +133,10 @@ describe('sorting by narrowed collation ranks (#135)', () => {
         expect(ids(t)).toEqual(reference(data, by))
       }
       expect(probe(f).history.get('s')?.ranks.constructor.name).toBe(width)
-      // The single-column sorts read the ranks as integer keys; the multi-column ones compare them
-      // (one diagnostic per distinct strategy).
-      expect(strategies()).toEqual(['counting:ranks', 'native:ranks'])
+      // The single-column sorts read the ranks as integer keys, and since #139 so does a sort by
+      // string columns only, one pass per column (it compared them in a native sort: this line read
+      // `native:ranks`); the first two reports: `s` asc, then `t` asc + `s` desc.
+      expect(strategies()).toEqual(['counting:ranks', 'counting:ranks'])
     })
   }
 

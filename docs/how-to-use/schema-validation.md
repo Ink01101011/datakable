@@ -223,7 +223,7 @@ working.
 - [Columns and row keys](columns-and-row-keys.md) — `cell`, `format` and `invalidCell`.
 - [Server mode](server-mode.md) — fetched rows are validated too.
 - [Diagnostics](diagnostics.md) — schema messages are redacted under `'safe'` and `'keys'`.
-- [`@datakable/core` schema validation](../../packages/core/README.md#schema-validation)
+- [`@datakable/core` schema validation](../packages/core.md#schema-validation)
 - [Validate rows with a schema](../examples/schema-validation.md) — the recipe.
 - [`DK_INVALID_OPTION` for `schema`](../how-to-fix/unwrapped-schema-fetcher-or-searchfn.md) — a
   schema passed without `withSchema`.

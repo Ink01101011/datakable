@@ -148,7 +148,7 @@ table.setColumnFilter('city', { type: 'equals', value: 'Paris' })
 
 - [The table shows no rows](no-rows.md)
 - [Search finds nothing, or is slow](search-finds-nothing-or-is-slow.md)
-- [`@datakable/core` server mode](../../packages/core/README.md#server-mode)
+- [`@datakable/core` server mode](../packages/core.md#server-mode)
 - Guides: [column filters](../how-to-use/column-filters.md), [sorting](../how-to-use/sorting.md),
   [controlled state](../how-to-use/state.md#controlled-state), [core
   concepts](../how-to-use/core-concepts.md).

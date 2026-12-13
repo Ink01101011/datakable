@@ -36,7 +36,7 @@ export function Users({ users }: { users: User[] }) {
 A custom loading UI should follow the same rule as `<DataTable />`: Loading while
 `isInitialLoad` is `true` and `status` is neither `'idle'` nor `'error'`; once the table has had
 rows, a refresh indicator over the rows instead (the
-[status model](../../packages/core/README.md#status-model)).
+[status model](../packages/core.md#status-model)).
 
 ## A request that never settles
 

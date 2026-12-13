@@ -289,7 +289,7 @@ console.log(filters, validity, search.query, sorting.by, pagination.pageSize)
 - [Core concepts](core-concepts.md) — the table, the row model and the status model.
 - [Features](features.md) — the slices and methods each feature adds.
 - [React](react.md) — which `useDataTable` options are synced on every render.
-- [`datakable` README: controlled state](../../packages/datakable/README.md#controlled-state)
+- [`datakable` reference: controlled state](../packages/datakable.md#controlled-state)
 - [Keep the table's state in the URL](../examples/url-state.md) — the recipe.
 - [Sorting or filtering does nothing](../how-to-fix/sorting-or-filtering-does-nothing.md) and
   [endless re-renders](../how-to-fix/endless-re-renders.md) — troubleshooting controlled state.

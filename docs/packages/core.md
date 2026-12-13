@@ -1,7 +1,8 @@
 # `@datakable/core` reference
 
 The full API notes of [`@datakable/core`](../../packages/core/README.md), the headless,
-framework-agnostic table: the README keeps one example per topic and links each section here.
+framework-agnostic table, with an example per topic: the README keeps the features example and
+links each other topic here.
 The guides in [How to use](../how-to-use/README.md) explain the same API topic by topic.
 
 ## Install
@@ -20,7 +21,39 @@ nothing beyond Node.js `>=18.18`. The types need TypeScript `>=5.4`.
 ## Zero-config
 
 `datakable`'s `createTable({ data })` installs the default preset, derives the columns from the
-data (the union of keys over the first 50 rows) and infers the row type.
+data (the union of keys over the first 50 rows) and infers the row type:
+
+```ts
+import { createTable } from 'datakable'
+
+type User = { id: number; name: string; age: number; city: string }
+
+const users: User[] = [
+  { id: 1, name: 'Mali', age: 31, city: 'Bangkok' },
+  { id: 2, name: 'Anan', age: 25, city: 'Chiang Mai' },
+  { id: 3, name: 'Ploy', age: 40, city: 'Bangkok' },
+]
+
+// No React needed: the same table, headless. `User` is inferred from `data`.
+const table = createTable({ data: users, rowKey: 'id' })
+
+table.toggleSort('age') // asc → desc → none; Shift+click style: toggleSort('age', { multi: true })
+table.setColumnFilter('city', { type: 'equals', value: 'Bangkok' })
+await table.setSearch('mal') // resolves { status: 'applied' | 'superseded' | 'error' }, never rejects
+table.setPageSize(20)
+
+const { rows, filteredCount, totalCount, status } = table.getRowModel()
+console.log(
+  rows.map((r) => r.original.name),
+  filteredCount,
+  totalCount,
+  status,
+)
+
+const unsubscribe = table.subscribe((state) => console.log(state.sorting.by))
+unsubscribe()
+table.destroy()
+```
 
 ## Features
 
@@ -65,7 +98,44 @@ caches). Custom features use the same contract as the built-ins:
 ## Columns
 
 `columns` is optional. Each column is typed against the row type: `key` is a dot-path of the row
-(depth 4), and the column's value type drives `filter`, `cell`, `format` and `sortFn`.
+(depth 4), and the column's value type drives `filter`, `cell`, `format` and `sortFn`:
+
+```ts
+import { createTable } from '@datakable/core'
+import { columnFilters } from '@datakable/core/column-filters'
+import { sorting } from '@datakable/core/sorting'
+
+type User = {
+  id: number
+  name: string
+  email: string
+  age: number
+  joined: Date
+  address: { city: string; zip: string }
+  manager: { name: string } | null
+}
+declare const users: User[]
+
+const table = createTable({
+  data: users,
+  rowKey: 'id',
+  features: [columnFilters(), sorting()],
+  columns: [
+    { key: 'name', header: 'Name', search: 1 }, // search weight
+    { key: 'age', filter: { type: 'range' } },
+    { key: 'joined', sortAlgorithm: 'native' },
+    { key: 'address.city', search: 0.5 }, // dot-paths, typed against User
+    { key: 'manager.name' }, // nullable parents are fine
+    { key: 'address', format: (a) => `${a.city} ${a.zip}` }, // objects need format or cell
+    { key: 'email', sensitive: true }, // never written to diagnostics
+    { id: 'label', accessor: (u) => `${u.name} (${u.age})` }, // derived column
+  ],
+})
+
+table.setColumnFilter('age', { type: 'range', value: { min: 18, max: 65 } })
+// @ts-expect-error 'range' needs a number / bigint / Date column
+table.setColumnFilter('name', { type: 'range', value: { min: 1 } })
+```
 
 Other column fields: `cell` (custom render; `R` is `ReactNode` in React), `sortable`, `sortFn`,
 `sortBy`, `invalidCell`. Values without a renderer go through the default formatter (`null` →
@@ -83,6 +153,35 @@ opt-in import, so a table without a schema does not bundle it.
 `valid: false`, and `'throw'` throws `DatakableSchemaError`. Every mode reports
 `DK_SCHEMA_INVALID_ROW` and lists the rows in `getInvalidRows()`. An async schema sets
 `status: 'validating'` while it runs.
+
+```ts
+import { createTable, type StandardSchemaV1 } from '@datakable/core'
+import { withSchema } from '@datakable/core/schema'
+import { validity } from '@datakable/core/validity'
+
+type User = { id: number; name: string }
+// Any Standard Schema v1: zod, valibot, arktype, …  e.g. z.object({ id: z.number(), … })
+declare const UserSchema: StandardSchemaV1<unknown, User>
+declare const json: unknown[] // e.g. await res.json()
+
+const table = createTable({
+  data: json, // raw input: every row is validated
+  schema: withSchema(UserSchema), // opt-in validation; the row type is the schema's output
+  invalidRows: 'flag', // 'drop' (default) | 'flag' | 'throw'
+  rowKey: 'id',
+  features: [validity()], // filters 'all' | 'valid' | 'invalid'
+})
+
+for (const row of table.getRowModel().rows) {
+  if (row.valid) {
+    console.log(row.original.name) // narrowed: original is a User
+  } else {
+    console.warn(row.issues, row.getCellIssues('name')) // original is unknown
+  }
+}
+table.setValidity('invalid') // only the flagged rows
+console.log(table.getInvalidRows()) // [{ index, raw, issues }] in every mode
+```
 
 ## Server mode
 
@@ -104,7 +203,68 @@ it.
   `status: 'error'`. `refetch()` retries with the current params; it never rejects.
 - A `fetcher` without any server-mode feature throws `DK_FETCHER_WITHOUT_SERVER_MODE`.
 
-Without a fetcher, core only holds the server-mode state and you pass each page in.
+```ts
+import { createTable, type FetchResult } from '@datakable/core'
+import { pagination } from '@datakable/core/pagination'
+import { search } from '@datakable/core/search'
+import { withFetcher } from '@datakable/core/server'
+import { sorting } from '@datakable/core/sorting'
+
+type User = { id: number; name: string }
+
+const table = createTable({
+  rowKey: 'id',
+  // Server steps must come first in the pipeline (filter → search → sort → paginate);
+  // client steps may follow them. Search typing defaults to a 300 ms debounce in server mode.
+  features: [
+    search({ mode: 'server' }),
+    sorting({ mode: 'server' }),
+    pagination({ mode: 'server', pageSize: 20 }),
+  ],
+  // Receives only the server-mode state. Latest request wins; superseded ones are aborted.
+  fetcher: withFetcher(async ({ query, sort, pageIndex, pageSize, signal }) => {
+    const params = new URLSearchParams({
+      q: query ?? '',
+      sort: (sort ?? []).map((s) => `${s.desc ? '-' : ''}${s.id}`).join(','),
+      page: String(pageIndex),
+      size: String(pageSize),
+    })
+    const res = await fetch(`/api/users?${params}`, { signal })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return (await res.json()) as FetchResult<User> // { rows, rowCount }
+  }),
+  timeout: 10_000, // default 30 s → DK_ASYNC_TIMEOUT
+})
+
+// A failed request keeps the previous rows, sets status 'error' and reports DK_FETCH_FAILED.
+// Retry with the current params; like setSearch, it never rejects.
+const { status } = await table.refetch() // 'applied' | 'superseded' | 'error'
+console.log(status)
+```
+
+Without a fetcher, core only holds the server-mode state and you pass each page in:
+
+```ts
+import { createTable } from '@datakable/core'
+import { pagination } from '@datakable/core/pagination'
+
+type User = { id: number; name: string }
+declare const page: User[] // the rows of the current page, fetched by the app
+declare const total: number
+
+// Server mode without a fetcher: core only holds the state; the app fetches.
+const table = createTable({
+  data: page,
+  rowCount: total, // without it: DK_ROW_COUNT_MISSING
+  features: [pagination({ mode: 'server' })],
+})
+
+table.subscribe((state) => {
+  // fetch page state.pagination.pageIndex, then:
+  // table.setOptions({ data: nextPage, rowCount: nextTotal })
+  console.log(state.pagination)
+})
+```
 
 ## Status model
 
@@ -134,6 +294,25 @@ empty result counts as loaded. If the first request fails, `status` is `'error'`
 
 **Status is never silent:** every change of `status` or `isInitialLoad` produces a new row model
 and notifies subscribers, so a UI bound to `getRowModel()` always shows what the table is doing.
+What to show for a row model:
+
+```ts
+import type { RowModel } from '@datakable/core'
+
+// What to show for a row model (§6.6). A change of `status` or `isInitialLoad` always produces a
+// new row model and notifies subscribers: status is never silent.
+export function view<T>(model: RowModel<T>) {
+  const { status, isInitialLoad, rows } = model
+  // Before the first rows, 'pending' is a load waiting to start (e.g. deferred to the client, §7.2).
+  const busy = status !== 'idle' && status !== 'error'
+  if (isInitialLoad && busy) return 'loading' // nothing to show yet
+  if (isInitialLoad && status === 'error') return 'error' // the first request failed
+  if (rows.length === 0 && status === 'idle') return 'empty' // loaded, zero rows
+  // Otherwise show the rows: during 'pending' / 'searching' / 'fetching' / 'validating' they are
+  // the previous results (add a refresh indicator); on 'error' they are the last good rows.
+  return status === 'idle' ? 'rows' : `rows+${status}`
+}
+```
 
 ## Diagnostics
 
@@ -158,13 +337,73 @@ example `DK_MODE_ORDER`, an invalid option) throw `DatakableConfigError` at crea
   the `problem` / `impact` / `fix` text. To keep it, import `@datakable/core/messages` once in the
   app entry.
 
+```ts
+import { createTable, type Diagnostic } from '@datakable/core'
+
+type User = { id: number; name: string; ssn: string }
+declare const users: User[]
+declare const Sentry: { captureMessage(message: string, context: object): void }
+
+const table = createTable({
+  name: 'UsersTable', // shown in every diagnostic
+  data: users,
+  rowKey: 'id',
+  columns: [{ key: 'name' }, { key: 'ssn', sensitive: true }],
+  diagnostics: { redact: 'safe' }, // 'safe' (prod default) | 'keys' (dev default) | 'full' | fn
+  onDiagnostic: (d: Diagnostic) => {
+    // code, level, where, problem, impact, fix[], docs, context, fingerprint
+    if (d.level === 'error') Sentry.captureMessage(d.code, d.toJSON())
+  },
+  strict: false, // true: error-level diagnostics throw DatakableError
+})
+
+for (const d of table.getDiagnostics()) console.log(d.code, d.where, d.fix)
+```
+
+```ts
+// Production builds keep code, where, context and a docs URL; the text is stripped. Import once
+// in the app entry to keep the full problem / impact / fix text in production:
+import '@datakable/core/messages'
+```
+
 ## explain() and explainRow()
 
 Both work in the browser console, in tests and on the server, and go through the same redaction as
 diagnostics. `explain()` returns the last pipeline run (rows per step, schema drops, the page,
 open diagnostics, timings when traced); `explainRow(key)` replays one row through the schema and
 every step and names the step that removed it. Both are plain objects; `String(…)` gives the
-report shown in the [README](../../packages/core/README.md#explain-and-explainrow).
+report:
+
+```ts
+import { createTable, defaultFeatures } from '@datakable/core'
+
+type Product = { sku: string; name: string; price: number }
+declare const products: Product[]
+
+const table = createTable({ data: products, rowKey: 'sku', features: defaultFeatures })
+table.setColumnFilter('price', { type: 'range', value: { min: 100 } })
+await table.setSearch('chair')
+
+// Where did my rows go? Rows per step, the page, timings (traced in development).
+console.log(String(table.explain()))
+
+// Why is this row not shown? Replays one row through every step.
+const why = table.explainRow('SKU-042')
+console.log(why.visible, why.removedBy, String(why))
+```
+
+```text
+run 2 1.1 ms · trigger api:setSearch · 300 rows → columnFilters 200 cached → validity 200 cached → search 28 1.1 ms → sorting 28 0.0 ms → page 1/3 (10) · status idle · 0 open diagnostics
+
+row SKU-042 · data index 42 · run 2
+  – schema        no schema
+  ✗ columnFilters price range object → number fails   ← removed here
+  · validity      not reached
+  · search        not reached
+  · sorting       not reached
+  · pagination    not reached
+  fix             setColumnFilter('price', undefined) or resetColumnFilters()
+```
 
 ## Table API
 
@@ -189,7 +428,7 @@ builds skip these checks (like the data checks and version checks) to stay small
 
 ## See also
 
-- [`@datakable/core` README](../../packages/core/README.md) — one example per topic.
+- [`@datakable/core` README](../../packages/core/README.md) — what the package is, and the features example.
 - [Core concepts](../how-to-use/core-concepts.md), [Features](../how-to-use/features.md),
   [Diagnostics](../how-to-use/diagnostics.md) — the guides.
 - [Documentation index](../README.md)

@@ -1935,3 +1935,446 @@ describe('contains: the background work is a plain property, asked after the run
     expect(typeof later(c)()).toBe('function')
   })
 })
+
+// #142 (2.4.0): a column of few texts gets its ids within the first keystroke, each row's text
+// looked up by content. Whatever looks it up (a `Map` in 2.3.0; a shortcut that reads a few
+// characters of a long text must fall back on the whole text), the rows are those of a cold
+// filter: for texts of one length that differ in a single character anywhere, for texts that
+// differ only by case or normal form, for rows that share one string object, rows with a string
+// of their own and both in one column, and for rows changed in place and passed in a new array.
+describe('contains: few long texts, shared or a string of its own per row (#142, randomised)', () => {
+  const WORDS = ['Alpha', 'bravo', 'Charlie', 'delta', 'écho', 'foxtrot', 'Golf', 'hotel', 'ınd']
+
+  /** `k` texts of `len` characters: unrelated ones, or one text changed in one character each. */
+  function texts(next: () => number, k: number, len: number, near: boolean): string[] {
+    const word = () => WORDS[Math.floor(next() * WORDS.length)] as string
+    const one = () => {
+      let s = ''
+      while (s.length < len) s += `${word()} `
+      return s.slice(0, len)
+    }
+    const base = one()
+    const out = new Set<string>()
+    while (out.size < k) {
+      if (!near) out.add(one())
+      else {
+        // The same length, the same text but for one character (also the case of one, which
+        // folds to the same text: an id of its own all the same).
+        const p = Math.floor(next() * len)
+        const c = next() < 0.2 ? (base[p] as string).toUpperCase() : 'qxz7Ω'[Math.floor(next() * 5)]
+        out.add(base.slice(0, p) + c + base.slice(p + 1))
+      }
+    }
+    return [...out]
+  }
+
+  /** A string with the content of `s` that is another object (a cons string, or a flat one). */
+  const own = (s: string, flat: boolean) =>
+    flat
+      ? (JSON.parse(JSON.stringify(s)) as string)
+      : s.slice(0, s.length >> 1) + s.slice(s.length >> 1)
+
+  function version(next: () => number, n: number) {
+    const k = [1, 2, 7, 30, 60][Math.floor(next() * 5)] as number
+    const len = [16, 18, 56, 218][Math.floor(next() * 4)] as number
+    const pool = texts(next, k, len, next() < 0.6)
+    /** 0: every row shares the text's string; 1: a string of its own per row; else both. */
+    const share = next() < 0.3 ? 0 : next() < 0.6 ? 1 : next()
+    const flat = next() < 0.5
+    const cell = (): unknown => {
+      const x = next()
+      if (x < 0.01) return [null, undefined, 7, ['Zürich', 'x'], Number.NaN][Math.floor(next() * 5)]
+      const s = pool[Math.floor(next() * pool.length)] as string
+      return next() < share ? own(s, flat) : s
+    }
+    const data: R[] = Array.from({ length: n }, (_, i) => ({
+      id: i,
+      n: Math.floor(next() * 100),
+      c: cell(),
+    }))
+    return { data, pool, cell }
+  }
+
+  /** A needle that some texts hold: a piece of one, in another case, or a character. */
+  const needle = (next: () => number, pool: string[]) => {
+    const s = pool[Math.floor(next() * pool.length)] as string
+    const x = next()
+    if (x < 0.2) return 'qxz7ω'[Math.floor(next() * 5)] as string
+    const at = Math.floor(next() * (s.length - 3))
+    const piece = s.slice(at, at + 1 + Math.floor(next() * 3))
+    return x < 0.6 ? piece.toUpperCase() : piece
+  }
+
+  async function run(seed: number, steps: number) {
+    const next = rng(seed)
+    const n = 5_000 + Math.floor(next() * 4_000)
+    let { data, pool, cell } = version(next, n)
+    let q: string | undefined
+    let max: number | undefined
+    const make = () => {
+      const t = createTable({ data, rowKey: 'id', features: [columnFilters()], onDiagnostic() {} })
+      if (q !== undefined) t.setColumnFilter('c', { type: 'contains', value: q })
+      if (max !== undefined) t.setColumnFilter('n', { type: 'range', value: { max } })
+      return t
+    }
+    let t = make()
+    let withIds = 0
+    for (let k = 0; k < steps; k++) {
+      const op = next()
+      if (op < 0.45) {
+        q = needle(next, pool)
+        t.setColumnFilter('c', { type: 'contains', value: q })
+      } else if (op < 0.5) {
+        q = undefined
+        t.setColumnFilter('c', undefined as never)
+      } else if (op < 0.62) {
+        max = next() < 0.3 ? undefined : Math.floor(next() * 100)
+        t.setColumnFilter(
+          'n',
+          (max === undefined ? undefined : { type: 'range', value: { max } }) as never,
+        )
+      } else if (op < 0.8) {
+        // Rows changed in place (another text of the column, or one new to it), in a new array.
+        for (let j = 0; j < 40; j++) {
+          const row = data[Math.floor(next() * n)] as R
+          row.c = next() < 0.8 ? cell() : `${pool[0]}${j % 3}`
+        }
+        data = data.slice()
+        t.setOptions({ data })
+      } else if (op < 0.9) {
+        ;({ data, pool, cell } = version(next, n))
+        t.setOptions({ data })
+      } else {
+        t.destroy()
+        t = make()
+      }
+      const expected = data
+        .filter(
+          (r) =>
+            (q === undefined || q === '' || matches(r.c, q)) && (max === undefined || r.n <= max),
+        )
+        .map((r) => r.id)
+      expect(ids(t)).toEqual(expected)
+      if (k % 5 === 0) {
+        const cold = make()
+        expect(ids(cold)).toEqual(expected)
+        cold.destroy()
+      }
+      if (q !== undefined && compiled(data, q)) withIds++
+      if (next() < 0.5) await turn(IDLE_MS + 1)
+    }
+    t.destroy()
+    return withIds
+  }
+
+  /** Whether a cold `contains` filter over the column starts with ids (few texts in the sample). */
+  const compiled = (data: R[], q: string) => {
+    const c = compile(
+      { type: 'contains', value: q },
+      data.map((r) => r.c),
+    )
+    return !!(c as { keep?: Shape }).keep?.ids
+  }
+
+  for (const seed of [1421, 1422, 1423, 1424, 1425, 1426]) {
+    it(`seed ${seed}: as specified and as a cold table at every step`, async () => {
+      fastClock()
+      const withIds = await run(seed, 70)
+      // The columns took their ids at once (the path of #142) at most steps.
+      expect(withIds).toBeGreaterThan(20)
+    })
+  }
+
+  it('60 texts of 218 characters that differ in their last character only, a string per row: one id and one fold each', () => {
+    const base = 'Lorem ipsum dolor sit amet '.repeat(9).slice(0, 217)
+    const pool = Array.from({ length: 60 }, (_, i) => base + String.fromCharCode(48 + i))
+    const data: R[] = Array.from({ length: 12_000 }, (_, i) => ({
+      id: i,
+      n: i % 100,
+      c: own(pool[(i * 7919) % 60] as string, i % 2 === 0),
+    }))
+    const { t, held } = probed(data)
+    const count = countFolds()
+    t.setColumnFilter('c', { type: 'contains', value: 'AMET 7' })
+    expect(ids(t)).toEqual(want(data, 'amet 7'))
+    // The needle and the 60 texts.
+    expect(count.calls).toBe(61)
+    const f = held()[0] as Shape
+    expect(f.ids).toBeInstanceOf(Uint8Array)
+    expect(f.texts).toHaveLength(61)
+    expect(new Set(f.ids as Uint8Array).size).toBe(60)
+    for (const last of ['0', 'k', 'amet ;']) {
+      t.setColumnFilter('c', { type: 'contains', value: last })
+      expect(ids(t)).toEqual(want(data, last))
+    }
+  })
+})
+
+// #143 (2.4.0): the ids of a column go from one byte per row to two at its 256th text and to four
+// at its 65,536th, in the keystroke's run or in the background work, wherever the sample put the
+// start. A column whose rare texts all sit in its last rows meets those texts last: the answers
+// on both sides of each step, during and after it, are those of the specification and of a
+// table that never filtered before.
+describe('contains: exact across the widths of the ids, rare texts in the last rows (#143)', () => {
+  /** 100k rows holding `texts` texts: three of them often, the others once each, last. */
+  const tail = (texts: number): R[] => {
+    const n = 100_000
+    return Array.from({ length: n }, (_, i) => ({
+      id: i,
+      n: i % 100,
+      c: i >= n - (texts - 3) ? `Note ${i} Xy` : `Common ${i % 3} Xy`,
+    }))
+  }
+  const cold = (data: R[], q: string) => {
+    const { t } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: q })
+    const got = ids(t)
+    t.destroy()
+    return got
+  }
+
+  for (const [texts, bytes] of [
+    [255, 1],
+    [256, 2],
+    [257, 2],
+    [65_535, 2],
+    [65_536, 4],
+    [65_537, 4],
+  ] as const) {
+    it(`${texts.toLocaleString('en-US')} texts: every keystroke as a cold table, ids of ${bytes} byte${bytes > 1 ? 's' : ''} or wider`, async () => {
+      fastClock()
+      const data = tail(texts)
+      expect(new Set(data.map((r) => r.c)).size).toBe(texts)
+      const { t, held } = probed(data)
+      const last = `note ${data.length - 1} x`
+      // Before the background work, in the middle of it, and after it.
+      for (const [q, wait] of [
+        ['e 9', 0],
+        ['e 99', 3],
+        [last, 0],
+        ['XY', 60_000],
+        ['e 999', 0],
+        [last, 0],
+        ['on 2', 0],
+        ['zz', 0],
+      ] as const) {
+        t.setColumnFilter('c', { type: 'contains', value: q })
+        const got = ids(t)
+        expect(got).toEqual(want(data, q))
+        expect(got).toEqual(cold(data, q))
+        if (wait) await turn(wait)
+      }
+      const f = held()[0] as Shape
+      // Every text has its id, in an array wide enough for the last of them.
+      expect(f.ids).toBeDefined()
+      expect(f.texts).toHaveLength(texts + 1)
+      expect((f.ids as Uint8Array).BYTES_PER_ELEMENT).toBeGreaterThanOrEqual(bytes)
+      const at = (f.ids as Uint8Array)[data.length - 1] as number
+      expect(f.texts[at]).toBe(`note ${data.length - 1} xy`)
+      t.destroy()
+    })
+  }
+
+  it('the rows changed in place and handed over in a new array: read again, on both sides of 256 texts', () => {
+    const data = tail(255)
+    const { t } = probed(data)
+    t.setColumnFilter('c', { type: 'contains', value: 'e 9' })
+    expect(ids(t)).toEqual(want(data, 'e 9'))
+    // Two more texts, in rows that held a frequent one: 257 texts.
+    ;(data[10] as R).c = 'Fresh 9 Xy'
+    ;(data[11] as R).c = 'Fresh 99 Xy'
+    const next = data.slice()
+    t.setOptions({ data: next })
+    expect(ids(t)).toEqual(want(next, 'e 9'))
+    t.setColumnFilter('c', { type: 'contains', value: 'fresh 9' })
+    expect(ids(t)).toEqual([10, 11])
+    t.destroy()
+  })
+})
+
+// #142 (2.4.0): ids made at once over a column whose sampled texts are long (more than 15
+// characters on average) look a row's text up by its length and five of its characters first:
+// the slot (one of 1,024) remembers the last row whose text fell in it, and that row's id is
+// taken only when the two texts are equal as a whole (`===`); else the `Map` of 2.3.0 decides.
+// These bind the whole-text confirmation and the edges of the characters read.
+describe('contains: few long texts looked up by five characters, confirmed by the whole text (#142)', () => {
+  /** The slot of match.ts `find`: the length and the characters at 0, ¼, ½, ¾ and the end. */
+  const slot = (v: string) => {
+    const l = v.length
+    const q = l >> 2
+    return (
+      (((((l * 31 + v.charCodeAt(0)) * 31 + v.charCodeAt(q)) * 31 + v.charCodeAt(l >> 1)) * 31 +
+        v.charCodeAt(l - 1 - q)) *
+        31 +
+        v.charCodeAt(l - 1)) &
+      1023
+    )
+  }
+  /** Another string object with the content of `s` (a cons string, or a flat one). */
+  const own = (s: string, flat: boolean) =>
+    flat
+      ? (JSON.parse(JSON.stringify(s)) as string)
+      : s.slice(0, s.length >> 1) + s.slice(s.length >> 1)
+  const LETTERS = 'abcdefghijklmnopqrstuvwxyz'
+  /** Each row's cell: text `pick(i)` of `pool`, a string of its own per row. */
+  const rows = (n: number, pool: string[], pick: (i: number) => number): R[] =>
+    Array.from({ length: n }, (_, i) => ({
+      id: i,
+      n: i % 100,
+      c: own(pool[pick(i) % pool.length] as string, i % 3 === 0),
+    }))
+  const check = (data: R[], needles: string[]) => {
+    const { t, held } = probed(data)
+    for (const q of needles) {
+      t.setColumnFilter('c', { type: 'contains', value: q })
+      expect(ids(t)).toEqual(want(data, q))
+    }
+    const f = held()[0] as Shape & { long?: boolean }
+    t.destroy()
+    return f
+  }
+
+  it('40 texts of one length equal at the five characters read, different elsewhere: each row its own text', () => {
+    // 40 characters: read at 0, 10, 20, 29 and 39. The texts differ at 3 and 13 only.
+    const base = 'Status of the parcel: held at the depot.'
+    expect(base).toHaveLength(40)
+    const pool = Array.from(
+      { length: 40 },
+      (_, i) =>
+        `${base.slice(0, 3)}${LETTERS[i % 26]}${base.slice(4, 13)}${LETTERS[Math.floor(i / 26)]}${base.slice(14)}`,
+    )
+    expect(new Set(pool).size).toBe(40)
+    expect(new Set(pool.map(slot)).size).toBe(1)
+    // Neighbouring rows hold different texts, so the slot always names a row of another text.
+    const data = rows(6_000, pool, (i) => i * 7)
+    const f = check(data, ['staq', 'tub', 'b', 'STAA', 'parcel', 'zz', 'tus of the parcel'])
+    expect(f.long).toBe(true)
+    expect(f.ids).toBeInstanceOf(Uint8Array)
+    expect(f.texts).toHaveLength(41)
+    expect(new Set(f.ids as Uint8Array).size).toBe(40)
+  })
+
+  it('texts in one slot that differ at the characters read, interleaved: as specified', () => {
+    // Texts of 24 characters whose digits sit at the five characters read (0, 6, 12, 17, 23),
+    // grouped by slot: three texts of each of two slots that differ there, ten of slots alone.
+    const by = new Map<number, string[]>()
+    for (let i = 0; i < 100_000; i++) {
+      const d = String(i).padStart(5, '0')
+      const s = `${d[0]}note ${d[1]}order${d[2]}item${d[3]}code ${d[4]}`
+      const at = by.get(slot(s))
+      if (at) at.push(s)
+      else by.set(slot(s), [s])
+    }
+    const groups = [...by.values()]
+    const pool = [
+      ...groups.slice(0, 2).flatMap((g) => g.slice(0, 3)),
+      ...groups.slice(2, 12).map((g) => g[0] as string),
+    ]
+    expect(pool.every((s) => s.length === 24)).toBe(true)
+    expect(new Set(pool).size).toBe(16)
+    expect(new Set(pool.map(slot)).size).toBe(12)
+    const data = rows(5_000, pool, (i) => ((i * 13) % 7 === 0 ? i % 6 : i))
+    const needles = pool.slice(0, 6).map((s) => s.slice(16, 24))
+    const f = check(data, [...needles, '0note', 'ITEM4', 'x'])
+    expect(f.long).toBe(true)
+    expect(f.texts).toHaveLength(pool.length + 1)
+  })
+
+  it('texts of 0, 1, 2 and 3 characters among long ones: no character read out of range changes a row', () => {
+    const short = ['', 'a', 'B', 'ab', 'Ba', 'abc', 'cab']
+    const long = Array.from({ length: 10 }, (_, i) => `A long remark number ${i}, all about it`)
+    const pool = [...short, ...long]
+    const data = rows(4_000, pool, (i) => i * 11)
+    const f = check(data, ['a', 'b', 'ab', 'ba', 'c', 'bc', 'remark number 3', 'x'])
+    expect(f.long).toBe(true)
+    expect(f.texts).toHaveLength(pool.length + 1)
+  })
+
+  it('rows that share one string, then rows with a string of their own, then changed in place in a new array', () => {
+    const pool = Array.from(
+      { length: 30 },
+      (_, i) => `Remark ${i}: ${'the parcel left the depot '.repeat(1 + (i % 4))}`,
+    )
+    const n = 9_000
+    const data: R[] = Array.from({ length: n }, (_, i) => {
+      const s = pool[(i * 7) % 30] as string
+      // The first third shares the strings of the pool, the second has a string of its own per
+      // row, the last third switches between the two from row to row.
+      const shared = i < n / 3 || (i >= (2 * n) / 3 && i % 2 === 0)
+      return { id: i, n: i % 100, c: shared ? s : own(s, i % 4 === 1) }
+    })
+    const { t, held } = probed(data)
+    for (const q of ['remark 1', 'remark 2:', 'depot the', 'x']) {
+      t.setColumnFilter('c', { type: 'contains', value: q })
+      expect(ids(t)).toEqual(want(data, q))
+    }
+    expect((held()[0] as Shape & { long?: boolean }).long).toBe(true)
+    // Rows changed in place to another text of the column or a new one, in a new array: the
+    // slots of the new column start empty, the rows are read again.
+    for (let j = 0; j < 300; j++) {
+      const row = data[(j * 29) % n] as R
+      row.c = j % 3 ? own(pool[(j * 11) % 30] as string, j % 2 === 0) : `Remark ${j} is new here`
+    }
+    const next = data.slice()
+    t.setOptions({ data: next })
+    for (const q of ['remark 1', 'is new', 'remark 2', 'x']) {
+      t.setColumnFilter('c', { type: 'contains', value: q })
+      expect(ids(t)).toEqual(want(next, q))
+      const { t: cold } = probed(next)
+      cold.setColumnFilter('c', { type: 'contains', value: q })
+      expect(ids(cold)).toEqual(want(next, q))
+      cold.destroy()
+    }
+    t.destroy()
+  })
+
+  it('short texts (15 characters or fewer on average) are looked up as in 2.3.0', () => {
+    const f = check(spread(5_000, 40), ['city 1', 'xy'])
+    expect(f.ids).toBeDefined()
+    expect(f.long).toBe(false)
+  })
+
+  // FIX1 (R1 F2): the slots and `find` are made only for a column of long texts. A run over a
+  // column of short texts makes neither (2.4.0 before this made a 4 KB array and a closure per
+  // run there too: six cities, the second keystroke, is the shape the review measured).
+  it('a run over short texts makes no slots; a run over long texts does', () => {
+    const Real = Uint32Array
+    let slots = 0
+    class Counting extends Real {
+      // biome-ignore lint/suspicious/noExplicitAny: the constructor's overloads, forwarded as they are
+      constructor(...a: any[]) {
+        // @ts-expect-error the overloads of the typed-array constructor, forwarded
+        super(...a)
+        if (a[0] === 1024) slots++
+      }
+      static override [Symbol.hasInstance](x: unknown) {
+        return x instanceof Real
+      }
+    }
+    const runs = (data: R[], needles: string[]) => {
+      const { t, held } = probed(data)
+      vi.stubGlobal('Uint32Array', Counting)
+      const made: number[] = []
+      for (const q of needles) {
+        const before = slots
+        t.setColumnFilter('c', { type: 'contains', value: q })
+        made.push(slots - before)
+        expect(ids(t)).toEqual(want(data, q))
+      }
+      vi.stubGlobal('Uint32Array', Real)
+      const f = held()[0] as Shape & { long?: boolean }
+      t.destroy()
+      return { made, long: f.long }
+    }
+    const short = runs(spread(5_000, 6), ['c', 'ci', 'city 1'])
+    expect(short.long).toBe(false)
+    expect(short.made).toEqual([0, 0, 0])
+    const pool = Array.from({ length: 6 }, (_, i) => `A long remark number ${i}, all about it`)
+    const long = runs(
+      Array.from({ length: 5_000 }, (_, i) => ({ id: i, n: i % 100, c: `${pool[i % 6]}` })),
+      ['a', 'al', 'remark number 3'],
+    )
+    expect(long.long).toBe(true)
+    expect(long.made[0]).toBe(1)
+  })
+})

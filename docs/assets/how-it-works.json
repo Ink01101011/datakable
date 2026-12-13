@@ -1,0 +1,20 @@
+{
+  "about": "The run that docs/assets/build_images.py draws as the how-it-works diagram: docs/examples/see-it-work.mjs. packages/datakable/src/see-it-work.test.ts checks every field against a run of the script. Change both together, then rebuild the images.",
+  "call": "createTable({ data, rowKey: 'id' }), filtered to Bangkok and sorted by age",
+  "rows_in": [
+    { "key": "1", "name": "Mali", "city": "Bangkok" },
+    { "key": "2", "name": "Anan", "city": "Chiang Mai" },
+    { "key": "3", "name": "Ploy", "city": "Bangkok" },
+    { "key": "3", "name": "Niran", "city": "Bangkok" }
+  ],
+  "steps": [
+    { "id": "columnFilters", "label": "filters" },
+    { "id": "validity", "label": "validity" },
+    { "id": "search", "label": "search" },
+    { "id": "sorting", "label": "sorting" },
+    { "id": "pagination", "label": "pagination" }
+  ],
+  "removed": { "key": "2", "step": "columnFilters" },
+  "rows_out": ["Niran", "Mali", "Ploy"],
+  "diagnostic": { "code": "DK_DUPLICATE_ROW_KEY", "key": "3" }
+}

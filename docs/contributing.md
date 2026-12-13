@@ -20,8 +20,16 @@ pnpm lint          # biome
 pnpm check:pkg     # publint --strict + are-the-types-wrong + catalog + consumer type check
 ```
 
-The whole gate runs locally with `pnpm ci:local`; what it covers is in the
-[README](../README.md#contributing).
+### The local gate
+
+Developing and testing the repo needs Node 22 (`.nvmrc`; vitest needs >= 22.12), while the
+published packages support `engines.node` >= 18.18. The gate runs locally, not on GitHub:
+`pnpm ci:local` runs every check of CI's ubuntu jobs (install, lint, build, typecheck, test,
+check:pkg, check:budgets) plus `check:catalog` and `audit`, then checks that floor by loading the
+packed tarballs on Node 18: the one mise installs (18.20.8 here), or set `DATAKABLE_FLOOR_NODE` to
+an 18.18 binary to test the exact floor. CI's Windows job is not covered. It refuses a Node other
+than the one in `.nvmrc`: budgets differ between V8 versions. The CI workflow is kept, started by
+hand only (Actions → CI → Run workflow).
 
 ## Conventions
 

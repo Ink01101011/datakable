@@ -139,6 +139,12 @@ export async function settledHeap(): Promise<number> {
  * first table of a process shows it, first-table.budget.test.ts. So does that file for state
  * sized to the largest data seen and never freed (R4 P3): here it is in the residual of the first
  * 100k scenario only, 0.76 MB under a cap that is 0.13 MB above the largest residual measured.
+ *
+ * The reading is taken one task after `build` has returned ({@link settledHeap}; owner decision
+ * on #135, 2026-12-13), as a page is between two interactions: a WeakRef keeps its target to the
+ * end of the task that read it (the index of every row, 0.38 MB at 100k rows, once a filter has
+ * removed rows), so a reading in the scenario's own task counted memory the table no longer
+ * holds. Scenarios with such a filter read 0.36 to 0.40 MB lower than they did in that task.
  */
 export async function measureWarm<D extends readonly unknown[], V>(
   data: D,
@@ -163,7 +169,7 @@ export async function measureWarm<D extends readonly unknown[], V>(
   const before = await settledHeap()
   const residual = (before - cold) / MB
   const value = await build(data)
-  const mb = (heapBytes() - before) / MB
+  const mb = ((await settledHeap()) - before) / MB
   measured = value as { destroy?: () => void }
   console.info(`[warm residual] ${residual.toFixed(2)} MB`)
   if (residual > WARM_RESIDUAL_MB) {
