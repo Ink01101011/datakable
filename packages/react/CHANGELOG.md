@@ -1,5 +1,101 @@
 # @datakable/react
 
+## 2.4.0
+
+### Minor Changes
+
+- 17c0bbc: - Search runs on ex-search 2.3.0. A searched column whose values repeat (a status, a city) is
+    not read again after the first one-word query of a data array: later one-word keystrokes score
+    it from the byte kept per row. At 100k rows a steady one-word keystroke takes 42 ms instead of
+    62 ms over 4 columns of two- or three-word text with 18 distinct values each, 37 ms instead of
+    46 ms over a column of distinct text, a status and a city, and about as long as before where
+    no column repeats (Node 22, medians of 11 processes). Same rows, same order, same memory. A
+    row object changed in place in the same array is still not supported: from 1,024 rows, such a
+    column now keeps scoring the row's old value until a new array arrives (2.3.0 read the cell
+    again; under 1,024 rows the new value is still seen). Development's `DK_DATA_MUTATED` compares
+    a sample of 16 rows, so it may not report the change. Pass a new array when rows change.
+    (ex-search 2.3.0: Ink01101011/ex-search#29, Ink01101011/ex-search#30)
+
+### Patch Changes
+
+- 444a1ca: - Shorter package READMEs that open the same way as the repository's (logo, what the package is,
+    what it does for you): the `datakable` README is 209 lines instead of 365 and the
+    `@datakable/core` README 179 instead of 454. Their other examples moved, unchanged, to the
+    package references in `docs/packages/`, where they are compiled and checked like every docs
+    example; links to the moved sections point there. A test checks that the See it work output in
+    the four READMEs, and the rows of the how-it-works diagram, match a run of
+    `docs/examples/see-it-work.mjs`. The 2.3.0 chart's data step is committed
+    (`docs/eval-data/run-sort-name-probe.mjs`) and its PNGs are quantized to 256 colours (about
+    275 KB instead of 830 KB). New: `docs/whats-new-in-2.4.md`, with a chart of the sort by two
+    text columns built from `docs/eval-data/2.4.0-node22.jsonl`. No change to the packages' code.
+    (#144)
+- 681145e: - A table with a column filter keeps less memory. The rows a filter lets through are kept in an
+    array of their own size (it was sized for every row), and the index of every row, which only
+    the first step of the pipeline reads, is no longer held once a filter has removed rows: it is
+    built again when a filter changes. At 100k rows that is 0.38 MB less with any filter that
+    removes rows, and a further 0.22 MB less when the filters keep 41k rows. Same rows, same order.
+    The cost: a `contains` keystroke that comes after a garbage collection builds that index again
+    first, about 0.4 ms at 100k rows (0.37 to 0.46 ms against the same build with the index held).
+    The second keystroke takes 2.00 to 2.03 ms against 1.52 to 1.57 ms in 2.3.0 over six cities
+    shared by the rows (4.10 ms in 2.2.0), and 2.05 to 2.10 ms against 1.51 to 1.61 ms over three
+    statuses with a text of its own in each of the last 3,000 rows (3.39 ms in 2.2.0); 50 shared
+    long texts pay it too. It does not show over six cities built per row, all-distinct texts,
+    texts built per row, or with a sort active; the third keystroke takes as long as in 2.3.0, and
+    every shape stays faster than 2.2.0 (Node 22, medians of 21 to 41 processes). This cost is
+    known and accepted for 2.4.0 and will be tracked in a follow-up issue.
+    Sort, re-sort after new data, a search keystroke with the sort on and a new range bound take as
+    long as before at 100k and 500k rows (Node 22, medians of 21 and 11 processes; no difference
+    measurable). The three
+    combinations of a filter, a query and a sort by a string column of 100k distinct values that
+    2.3.0 left over 5 MB read 4.58 to 4.62, 4.98 to 5.01 and 5.08 to 5.14 MB one task after the last interaction (5.05,
+    5.60 and 5.68 MB in 2.3.0): two of them are still not held to the 5 MB budget. (#135)
+- b0797f9: - The 5 MB memory promise at 100k rows now states its scope (spec §9.3, owner decision
+    2026-12-13): it covers the combinations the memory budget test enforces, now including a range
+    filter with a sort by a string column of 100k distinct values and a one-word query (4.58 to 4.62 MB).
+    A sort by a string column of many distinct values together with a `contains` filter is outside
+    it and stays measured, not enforced: 4.98 to 5.01 MB with one string sort column, 5.08 to 5.14 MB with
+    two (10.21 and 10.69 MB in 2.2.0). A reading is now taken one task after the scenario's last
+    step, as a page is between two interactions: scenarios with a filter that removes rows read
+    0.36 to 0.40 MB lower than a reading in the scenario's own task, because a weakly held array
+    of 0.38 MB stays to the end of the task that read it. No change to the table's code. Node 22,
+    5 runs of `budgets/memory.budget.test.ts`. (#135)
+- dd3ef91: - A `contains` filter over a column of few long texts, each row holding a string of its own
+    (built per row, or parsed from JSON), answers its first keystroke faster than in 2.2.0 again:
+    it looks a row's text up by its length and five of its characters and confirms it against the
+    whole text before the map. At 100k rows of 50 texts the first keystroke takes 13.4 ms instead
+    of 40.5 ms (2.2.0: 28.8 ms) for 218 characters, 13.4 ms instead of 38.1 ms parsed from JSON,
+    and 9.6 ms instead of 12.7 ms for 18 characters. Where the rows of a text share one string, the
+    first keystroke takes 0.7 to 0.8 ms longer than in 2.3.0 (7.5 ms against 6.7 ms; 2.2.0: 13.8 to
+    27.3 ms), and the next 0.6 to 0.7 ms longer (2.24 to 2.28 ms against 1.59 to 1.66 ms for 218
+    characters, 2.26 to 2.28 against 1.57 to 1.63 ms for 18; 2.2.0: 13.80 and 5.18 ms; medians of
+    21 and 31 processes): 0.15 to 0.3 ms of that comes with this lookup (likely the filter loop
+    compiled again with the lookup inlined; not proven), about 0.4 ms is the index of every row
+    built again (#135). A column of short texts makes no lookup; its second keystroke pays only
+    #135's index built again (see that entry). Same rows, same order (Node 22, medians of 31
+    processes for the first keystroke).
+    (#142)
+- 16c4dc8: - A sort by several string columns is faster and no longer depends on the sorts that ran before
+    it. From 10,000 rows it makes one pass of integer keys per column over the columns' collation
+    ranks, the last column first, instead of calling a comparator per comparison: at 500,000 rows
+    adding a second string column to a sort takes one task of 32.3 ms (112.0 ms in 2.3.0, 88.5 ms
+    in 2.2.0; on Node 26 27.8 ms against 103.5 and 86.6 ms), within the 50 ms task budget, and at
+    100k rows 9.1 ms (23.3 and 18.8 ms). 2.3.0 was slower than 2.2.0 there once a sort by a number
+    column and a string column had run: it compared ranks and numbers with two comparators
+    through one call. A sort by a number column and a string column compares them with one
+    comparator again: 99.2 ms at 500,000 rows (128.9 ms in 2.3.0, 98.5 ms in 2.2.0). Same rows,
+    same order; no more memory kept. Node 22, medians of 21 fresh processes run in turn for each
+    version: `node scripts/perf/compare.mjs scripts/perf/sort-two-columns.mjs 21 v220=<a directory
+    with datakable@2.2.0 installed> v230=<one with 2.3.0> head=packages/datakable -- 500000 6
+    mixed`. `sorting({ debug: true })` reports such a sort as `counting`, `tim` or `radix` (the
+    pass of its first column), not `native`. (#139)
+- Updated dependencies [444a1ca]
+- Updated dependencies [681145e]
+- Updated dependencies [b0797f9]
+- Updated dependencies [dd3ef91]
+- Updated dependencies [16c4dc8]
+- Updated dependencies [17c0bbc]
+  - @datakable/core@2.4.0
+
 ## 2.3.0
 
 ### Minor Changes
