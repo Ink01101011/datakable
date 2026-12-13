@@ -19,6 +19,18 @@ import { mixedUsers } from './mixed-users'
 // data of the same shape and size, then once on 64 rows (measureWarm), so a reading is the table's
 // state, not one-time code cost, and does not depend on which tests ran before it.
 //
+// When the reading is taken (owner decision on #135, 2026-12-13): ONE TASK AFTER the scenario's
+// last step (measureWarm awaits `settledHeap()`: three timer turns, then the full collections),
+// as a page is between two interactions, not in the task that ran the scenario. Since 2.4.0 the
+// index of every row (4 bytes per row, 0.38 MB at 100k) is held by a WeakRef once a filter has
+// removed rows, and a WeakRef keeps its target to the end of the task that read it; in Node no
+// work is sliced, so a scenario is one task and a same-task reading counted that array although
+// the table no longer holds it. The table did not change with this: on the same build (Node 22),
+// the 19 scenarios with a filter that removes rows read 0.36 to 0.40 MB lower than the same-task
+// reading (e.g. filter + sort, paginated: 1.89 -> 1.52 MB), the 7 others the same within
+// 0.02 MB. The budget (5 MB) is unchanged. `contains.gc.test.ts` and first-table.budget.test.ts
+// already read this way.
+//
 // Scenarios: 100k rows `{ id, age, name }`, all columns derived (zero-config), filter `age ≥ 10`
 // (90k rows kept), sort by `age`; then the default page of 10 rows, a client search on top, or no
 // pagination (90k visible rows). Every scenario is held to the 5 MB spec budget (F2): `rows` builds
@@ -378,7 +390,8 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
   // contains filters and a one-word query; (e): one string sort with a filter and a query; (f): the
   // same with a contains filter and two keystrokes (R F1, 2.3.0); (g): (f) sorted by a number
   // column instead (R2 N1, 2.3.0). The data's strings are internalized first (see #136 above): the
-  // reading is the table's. Warm readings (measureWarm): (a) 3.84, (b) 3.64, (c) 3.75, (g) 4.23 MB.
+  // reading is the table's. Warm readings (measureWarm, one task later): (a) 3.46, (b) 3.65,
+  // (c) 3.37, (e) 4.60, (g) 3.85 MB (5 runs, Node 22, within 0.01 MB).
   const SETTLE_TURNS = 200
   /** Waits until no sliced job (collation ranks) is pending: the reading is of the sorted model. */
   const settled = async (t: { getRowModel(): { status: string } }) => {
@@ -430,24 +443,21 @@ describe('§9.3 pipeline memory, real default preset, 100k rows (dist, productio
       ['usr', 'user'],
     ],
   ] as const) {
-    // #135 (d), (e), (f) do not fit yet and stay skipped (#135 stays open; budget and spec
-    // unchanged, owner 2026-11-24). (g) is held to the budget (owner 2026-11-25). Warm readings of
-    // the other three, made live in a scratch copy, in file order: (d) 5.46, (e) 4.98, (f) 5.38 MB
-    // (2.3.0: 5.68, 5.05, 5.60; 2.2.0, warm, outside the harness: 10.69, 6.29, 10.21, and 7.86 MB
-    // for (g)). Since 2.4.0 the rows a filter lets through are an array of their own size (it was
-    // sized for every row: 0.22 MB less after these two filters), and the index of every row, the
-    // first step's input (0.38 MB), is held weakly once a filter has removed rows. A WeakRef keeps
-    // its target to the end of the task that read it, and a scenario here is one task (in Node no
-    // work is sliced), so these readings still count that array: read one task later, as a page
-    // is between two interactions, they are (d) 5.08, (e) 4.60, (f) 5.00 MB. (e) is under the
-    // budget by 0.02 MB as read here (4.99 MB when the three run without the rest of the file):
-    // no margin, so it stays skipped until the owner decides when a reading is taken. (g) reads
-    // under 5 MB since R3: a `contains` filter over six cities keeps a byte per row, not a
-    // pointer per row. Of a string sort by `name` (100k distinct) are left the column's values
-    // (0.76 MB, kept by the column cache and read by the next data version's ranks) and its
-    // ranks (0.38 MB, 4 bytes per row above 65,535 distinct strings); of a `contains` filter,
-    // the column's values and an id per row.
-    const test = /^\((d|e|f)\)/.test(label) ? it.skip : it
+    // #135: (g) is held to the budget (owner 2026-11-25); (e) is held to it since the reading is
+    // taken one task later (owner 2026-12-13, see the top of this file): 4.60 MB in 5 runs of
+    // this file (4.98 MB read in the scenario's own task; 2.3.0: 5.05 MB).
+    // (d) and (f) are OUTSIDE the 5 MB promise (owner decision 2026-12-13, spec §9.3): a sort by
+    // a string column of many distinct values together with a `contains` filter. They stay
+    // measured, not enforced (made live in a scratch copy): in 5 runs of this file, Node 22,
+    // (d) 5.08 MB every run, (f) 4.96 to 5.00 MB. (f) reads at or under 5 MB but with no margin,
+    // so it stays skipped too. 2.2.0, warm, outside the harness: (d) 10.69, (f) 10.21 MB.
+    // What they keep is no copy that is cheap to rebuild: of a string sort by `name` (100k
+    // distinct) the column's values (0.76 MB, kept by the column cache and read by the next data
+    // version's ranks) and its ranks (0.38 MB, 4 bytes per row above 65,535 distinct strings); of
+    // a `contains` filter, the column's values and an id per row; of the search, its scores. (g)
+    // reads under 5 MB since R3: a `contains` filter over six cities keeps a byte per row, not a
+    // pointer per row.
+    const test = /^\((d|f)\)/.test(label) ? it.skip : it
     test(`#135 ${label}, data internalized first: ≤ ${BUDGET_MB} MB`, async () => {
       const fresh = () => internalized<PvtRow>(make())
       const data = fresh()

@@ -19,7 +19,7 @@ print them without failing.
 
 | Budget | Target |
 | --- | --- |
-| Pipeline memory at 100k rows, excluding the data itself | ≤ 5 MB (paginated, unpaginated and with a client search) |
+| Pipeline memory at 100k rows, excluding the data itself | ≤ 5 MB in the combinations listed below (paginated, unpaginated, with a client search) |
 | Interaction (type, sort, page) on 10k rows, client mode, 4x CPU throttle | < 100 ms |
 | Longest task while building the search projection for 100k rows | ≤ 50 ms |
 | Interceptor overhead per column batch vs a raw loop | ≤ +10% |
@@ -39,25 +39,39 @@ next to them by `pnpm size`, not enforced; the entries with features are above t
 | `datakable/react` `useDataTable`, default preset + hook | 32.61 KB | 32.75 KB | ≤ 28.5 KB |
 | `datakable/react` `<DataTable />`, default preset + component | 36.56 KB | 36.75 KB | ≤ 32.5 KB |
 
-The memory budget is checked at 100k rows in these combinations (`budgets/memory.budget.test.ts`,
-measured on the built packages in Node, production mode, with the default preset):
+The 5 MB promise covers exactly the combinations of this table, each held by a scenario of
+`budgets/memory.budget.test.ts` that fails CI above 5 MB; a sort by a string column of many
+distinct values together with a `contains` filter is outside it (see "Outside the 5 MB promise"
+below; spec §9.3, owner decision 2026-12-13). Measured on the built packages in Node 22,
+production mode, with the default preset, median of 5 runs of the file:
 
 | Scenario (100k rows) | Measured |
 | --- | --- |
-| Filter + sort, paginated / unpaginated (90k visible rows) | 1.89 / 1.89 MB |
-| Filter + sort + a client search: a query with spaces / a one-word query | 2.67 / 3.80 MB |
-| The same one-word query above `fuzzyMaxRows` (no word index) | 2.58 MB |
-| Sort by a string column (100k distinct strings) / by one string column, then another (no filter, no query) | 1.95 / 2.90 MB |
-| Zero-config 10-column table: a search / a one-word search | 2.35 / 2.94 MB |
-| Zero-config 10-column table, filter + sort by a number column + one one-word query | 4.67 MB |
-| Zero-config 10-column table, filter + sort by a number column + two broad one-word keystrokes / sort only | 3.84 / 3.64 MB |
-| The same plus one 30-word column, filter + sort by a number column + two one-word keystrokes | 3.75 MB |
-| Zero-config 10-column table, range and `contains` filters + sort by a number column + two one-word keystrokes | 4.23 MB |
-| One column of 30 / 100 words per cell, one-word queries | 2.07 / 2.48 MB |
-| Filter + sort by a number column + one-word queries over 4 columns of two- or three-word text, a broad / a selective query | 3.72 / 3.38 MB |
-| The same over one 30-word column, a broad / a selective query | 3.70 / 3.26 MB |
-| The same, data internalized first: 4 columns, a broad / a selective / a query with spaces; one 30-word column | 3.69 / 3.35 / 2.93; 3.73 MB |
-| The same, data internalized first, over name / city / status columns: one-word queries / queries with spaces | 3.25 / 3.26 MB |
+| Filter + sort, paginated / unpaginated (90k visible rows) | 1.52 / 1.51 MB |
+| Filter + sort + a client search: a query with spaces / a one-word query | 2.29 / 3.41 MB |
+| The same one-word query above `fuzzyMaxRows` (no word index) | 2.20 MB |
+| Sort by a string column (100k distinct strings) / by one string column, then another (no filter, no query) | 1.95 / 2.91 MB |
+| Zero-config 10-column table: a search / a one-word search | 2.36 / 2.93 MB |
+| Zero-config 10-column table, filter + sort by a number column + one one-word query | 4.29 MB |
+| Zero-config 10-column table, filter + sort by a number column + two broad one-word keystrokes / sort only | 3.46 / 3.65 MB |
+| The same plus one 30-word column, filter + sort by a number column + two one-word keystrokes | 3.37 MB |
+| Zero-config 10-column table, range and `contains` filters + sort by a number column + two one-word keystrokes | 3.85 MB |
+| Zero-config 10-column table, range filter + sort by a string column of 100k distinct values + one one-word query | 4.60 MB |
+| One column of 30 / 100 words per cell, one-word queries | 2.08 / 2.49 MB |
+| Filter + sort by a number column + one-word queries over 4 columns of two- or three-word text, a broad / a selective query | 3.34 / 3.00 MB |
+| The same over one 30-word column, a broad / a selective query | 3.33 / 2.88 MB |
+| The same, data internalized first: 4 columns, a broad / a selective / a query with spaces; one 30-word column | 3.30 / 2.96 / 2.55; 3.34 MB |
+| The same, data internalized first, over name / city / status columns: one-word queries / queries with spaces | 2.87 / 2.88 MB |
+
+A reading is taken one task after the scenario's last step, as a page is between two
+interactions (owner decision 2026-12-13, #135). Since 2.4.0 the index of every row (4 bytes per
+row, 0.38 MB at 100k rows) is held weakly once a filter has removed rows, and a weakly held array
+stays to the end of the task that last read it; in Node the table does not slice its work, so a
+reading in the scenario's own task counted that array although the table no longer held it.
+Earlier releases read in that task: on the same build, the scenarios with a filter that removes
+rows read 0.36 to 0.40 MB lower now than they did there (filter + sort, paginated: 1.89 MB
+there), the others the same within 0.02 MB. The lower numbers come from when the reading is
+taken, not from a change of the table.
 
 The readings are taken with warm code: each scenario runs five times on its own data of the same
 shape and size before the reading, then once on 64 rows, and those tables are released first. A
@@ -72,7 +86,7 @@ page has shown cannot go unnoticed. The run on 64 rows makes a reading count
 what only the most recent table keeps. V8 is told to keep the bytecode of functions that have not
 run for a while (`--no-flush-bytecode`), so that a reading cannot depend on how many collections
 the earlier scenarios forced. A scenario run on its own and the same scenario run after the others
-in the file agree within 0.11 MB (3 runs each, for every scenario in the table and the three below).
+in the file agree within 0.11 MB (3 runs each, for every scenario of the file, enforced or not).
 No reading waits for background work: the `contains` filters of these scenarios are over six
 cities, a column that gets its ids within its first keystroke (see "What changed" below).
 
@@ -83,33 +97,25 @@ not internalized, and reads higher: for the zero-config 10-column table with fil
 broad keystrokes, 4.81 MB instead of 3.97 MB in the same measurement outside the budget harness
 (warm code, 2 fresh processes each).
 
-Not held to 5 MB yet (#135), two kinds of combination.
+**Outside the 5 MB promise.** Two kinds of combination are not covered by it (#135).
 
-A sort by a string column with many distinct values together with a filter and a query. These
-three combinations are written as budget scenarios that are measured but not enforced (skipped),
-over the zero-config 10-column table, 100k rows, data internalized first:
+A sort by a string column of many distinct values together with a `contains` filter, with or
+without a second string sort column (spec §9.3, owner decision 2026-12-13). These two
+combinations are budget scenarios that are measured but not enforced (skipped), over the
+zero-config 10-column table, 100k rows, data internalized first, read like the table above (5
+runs of the file, Node 22):
 
-| Combination (100k rows) | Measured | One task later | In 2.3.0 |
-| --- | --- | --- | --- |
-| Range filter + sort by a string column of 100k distinct values + a one-word query | 4.98 MB | 4.60 MB | 5.05 MB |
-| Range and `contains` filters + sort by a string column of 100k distinct values + two keystrokes | 5.38 MB | 5.00 MB | 5.60 MB |
-| Range and `contains` filters + a sort by two string columns + a one-word query | 5.46 MB | 5.08 MB | 5.68 MB |
+| Combination (100k rows) | Measured |
+| --- | --- |
+| Range and `contains` filters + sort by a string column of 100k distinct values + two keystrokes | 4.96 to 5.00 MB |
+| Range and `contains` filters + a sort by two string columns + a one-word query | 5.08 MB |
 
-"Measured" is the harness's reading, taken in the task that ran the scenario. The index of every
-row (0.38 MB at 100k rows) is held weakly once a filter has removed rows, and a weakly held array
-stays to the end of the task that last read it; in Node the table does not slice its work, so a
-whole scenario is one task and the reading still counts that array. "One task later" is the same
-scenario read after one timer turn, as a page is between two interactions (one run of the
-harness changed to read there; the enforced scenarios with a filter that removes rows read
-0.37 to 0.40 MB lower there too). The first combination is under 5 MB either way, by 0.02 MB as
-the harness reads it: that is no margin for a budget, so it stays skipped (#135). What is left of
-a sort by a string column of 100k distinct values is one pointer per row to the column's values
-(0.76 MB, read again by the ranks of the next data array) and its ranks (0.38 MB).
-
-Outside the harness (warm code, 2 fresh processes each, read one task later) the same
-combinations read 4.63 to 4.67, 4.99 and 5.08 MB with data internalized first, and 5.48, 5.81
-and 5.93 MB with data that is not; in 2.2.0 they read 6.29, 10.21 and 10.69 MB (data
-internalized first).
+The first reads at or under 5 MB but with no margin for a budget, so it is not enforced either.
+What such a table keeps is no copy that is cheap to rebuild: of the sort, one pointer per row to
+the column's values (0.76 MB, read again by the ranks of the next data array) and its ranks
+(0.38 MB); of the `contains` filter, the column's values and an id per row; of the search, its
+scores. In 2.2.0 the same two combinations read 10.21 and 10.69 MB (warm code, outside the
+harness, data internalized first; measured for #135 in commit `681145e`).
 
 A `contains` filter over a column of many distinct texts that differ from their lower case (each
 folded text is then a string of its own), together with a query and a sort. The enforced scenario
@@ -155,7 +161,9 @@ What changed in 2.4.0:
   pipeline reads (4 bytes per row, 0.38 MB at 100k rows), is held weakly: once a filter has
   removed rows nothing holds it, and it is built again when a filter changes (one write per
   row). Tables of the same data array still share it while one of them shows every row. The
-  26 enforced scenarios read 1.89 to 4.67 MB (1.93 to 4.74 MB before; the readings above). No
+  26 enforced scenarios then read 1.89 to 4.67 MB (1.93 to 4.74 MB before), read in the
+  scenario's own task; read one task later, as the table above is, the 27 now enforced read
+  1.51 to 4.60 MB. No
   interaction is slower: at 100k rows a sort by a string column of distinct values (longest
   task 11.8 ms against 11.7 ms before), adding a second string column to it (18.9 against
   18.8 ms), a re-sort after a new data array (23.6 against 24.4 ms), a one-word keystroke with

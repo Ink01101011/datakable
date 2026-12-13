@@ -17,9 +17,12 @@ Each point is checked by a test, a budget or a script in the repository.
 
 - **At most 5 MB of table state at 100,000 rows.** CI fails when a memory scenario (filters,
   sorts, searches, zero-config tables) keeps more than 5 MB beyond the data:
-  [`budgets/memory.budget.test.ts`](../budgets/memory.budget.test.ts), 26 scenarios, the largest
-  reading 4.73 MB. The scenarios, their readings and the combinations not held yet (#135) are
-  listed in [Performance](how-to-use/performance.md#budgets).
+  [`budgets/memory.budget.test.ts`](../budgets/memory.budget.test.ts), 27 scenarios, the largest
+  reading 4.60 MB (taken one task after the scenario's last step). The promise covers exactly
+  those combinations; a sort by a string column of many distinct values together with a
+  `contains` filter is outside it (5.08 MB with a second string sort column). The scenarios,
+  their readings and what is outside the promise are listed in
+  [Performance](how-to-use/performance.md#budgets).
 - **No task over 50 ms.** Building the search index and sorting strings at 100k rows run in
   slices: the release gate (`pnpm check:budgets`) fails a longest task over 50 ms, and a type,
   sort or page response at 10k rows of 100 ms or more, under a 4x CPU throttle
