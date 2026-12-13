@@ -1935,3 +1935,177 @@ describe('contains: the background work is a plain property, asked after the run
     expect(typeof later(c)()).toBe('function')
   })
 })
+
+// #142 (2.4.0): a column of few texts gets its ids within the first keystroke, each row's text
+// looked up by content. Whatever looks it up (a `Map` in 2.3.0; a shortcut that reads a few
+// characters of a long text must fall back on the whole text), the rows are those of a cold
+// filter: for texts of one length that differ in a single character anywhere, for texts that
+// differ only by case or normal form, for rows that share one string object, rows with a string
+// of their own and both in one column, and for rows changed in place and passed in a new array.
+describe('contains: few long texts, shared or a string of its own per row (#142, randomised)', () => {
+  const WORDS = ['Alpha', 'bravo', 'Charlie', 'delta', 'écho', 'foxtrot', 'Golf', 'hotel', 'ınd']
+
+  /** `k` texts of `len` characters: unrelated ones, or one text changed in one character each. */
+  function texts(next: () => number, k: number, len: number, near: boolean): string[] {
+    const word = () => WORDS[Math.floor(next() * WORDS.length)] as string
+    const one = () => {
+      let s = ''
+      while (s.length < len) s += `${word()} `
+      return s.slice(0, len)
+    }
+    const base = one()
+    const out = new Set<string>()
+    while (out.size < k) {
+      if (!near) out.add(one())
+      else {
+        // The same length, the same text but for one character (also the case of one, which
+        // folds to the same text: an id of its own all the same).
+        const p = Math.floor(next() * len)
+        const c = next() < 0.2 ? (base[p] as string).toUpperCase() : 'qxz7Ω'[Math.floor(next() * 5)]
+        out.add(base.slice(0, p) + c + base.slice(p + 1))
+      }
+    }
+    return [...out]
+  }
+
+  /** A string with the content of `s` that is another object (a cons string, or a flat one). */
+  const own = (s: string, flat: boolean) =>
+    flat
+      ? (JSON.parse(JSON.stringify(s)) as string)
+      : s.slice(0, s.length >> 1) + s.slice(s.length >> 1)
+
+  function version(next: () => number, n: number) {
+    const k = [1, 2, 7, 30, 60][Math.floor(next() * 5)] as number
+    const len = [16, 18, 56, 218][Math.floor(next() * 4)] as number
+    const pool = texts(next, k, len, next() < 0.6)
+    /** 0: every row shares the text's string; 1: a string of its own per row; else both. */
+    const share = next() < 0.3 ? 0 : next() < 0.6 ? 1 : next()
+    const flat = next() < 0.5
+    const cell = (): unknown => {
+      const x = next()
+      if (x < 0.01) return [null, undefined, 7, ['Zürich', 'x'], Number.NaN][Math.floor(next() * 5)]
+      const s = pool[Math.floor(next() * pool.length)] as string
+      return next() < share ? own(s, flat) : s
+    }
+    const data: R[] = Array.from({ length: n }, (_, i) => ({
+      id: i,
+      n: Math.floor(next() * 100),
+      c: cell(),
+    }))
+    return { data, pool, cell }
+  }
+
+  /** A needle that some texts hold: a piece of one, in another case, or a character. */
+  const needle = (next: () => number, pool: string[]) => {
+    const s = pool[Math.floor(next() * pool.length)] as string
+    const x = next()
+    if (x < 0.2) return 'qxz7ω'[Math.floor(next() * 5)] as string
+    const at = Math.floor(next() * (s.length - 3))
+    const piece = s.slice(at, at + 1 + Math.floor(next() * 3))
+    return x < 0.6 ? piece.toUpperCase() : piece
+  }
+
+  async function run(seed: number, steps: number) {
+    const next = rng(seed)
+    const n = 5_000 + Math.floor(next() * 4_000)
+    let { data, pool, cell } = version(next, n)
+    let q: string | undefined
+    let max: number | undefined
+    const make = () => {
+      const t = createTable({ data, rowKey: 'id', features: [columnFilters()], onDiagnostic() {} })
+      if (q !== undefined) t.setColumnFilter('c', { type: 'contains', value: q })
+      if (max !== undefined) t.setColumnFilter('n', { type: 'range', value: { max } })
+      return t
+    }
+    let t = make()
+    let withIds = 0
+    for (let k = 0; k < steps; k++) {
+      const op = next()
+      if (op < 0.45) {
+        q = needle(next, pool)
+        t.setColumnFilter('c', { type: 'contains', value: q })
+      } else if (op < 0.5) {
+        q = undefined
+        t.setColumnFilter('c', undefined as never)
+      } else if (op < 0.62) {
+        max = next() < 0.3 ? undefined : Math.floor(next() * 100)
+        t.setColumnFilter(
+          'n',
+          (max === undefined ? undefined : { type: 'range', value: { max } }) as never,
+        )
+      } else if (op < 0.8) {
+        // Rows changed in place (another text of the column, or one new to it), in a new array.
+        for (let j = 0; j < 40; j++) {
+          const row = data[Math.floor(next() * n)] as R
+          row.c = next() < 0.8 ? cell() : `${pool[0]}${j % 3}`
+        }
+        data = data.slice()
+        t.setOptions({ data })
+      } else if (op < 0.9) {
+        ;({ data, pool, cell } = version(next, n))
+        t.setOptions({ data })
+      } else {
+        t.destroy()
+        t = make()
+      }
+      const expected = data
+        .filter(
+          (r) =>
+            (q === undefined || q === '' || matches(r.c, q)) && (max === undefined || r.n <= max),
+        )
+        .map((r) => r.id)
+      expect(ids(t)).toEqual(expected)
+      if (k % 5 === 0) {
+        const cold = make()
+        expect(ids(cold)).toEqual(expected)
+        cold.destroy()
+      }
+      if (q !== undefined && compiled(data, q)) withIds++
+      if (next() < 0.5) await turn(IDLE_MS + 1)
+    }
+    t.destroy()
+    return withIds
+  }
+
+  /** Whether a cold `contains` filter over the column starts with ids (few texts in the sample). */
+  const compiled = (data: R[], q: string) => {
+    const c = compile(
+      { type: 'contains', value: q },
+      data.map((r) => r.c),
+    )
+    return !!(c as { keep?: Shape }).keep?.ids
+  }
+
+  for (const seed of [1421, 1422, 1423, 1424, 1425, 1426]) {
+    it(`seed ${seed}: as specified and as a cold table at every step`, async () => {
+      fastClock()
+      const withIds = await run(seed, 70)
+      // The columns took their ids at once (the path of #142) at most steps.
+      expect(withIds).toBeGreaterThan(20)
+    })
+  }
+
+  it('60 texts of 218 characters that differ in their last character only, a string per row: one id and one fold each', () => {
+    const base = 'Lorem ipsum dolor sit amet '.repeat(9).slice(0, 217)
+    const pool = Array.from({ length: 60 }, (_, i) => base + String.fromCharCode(48 + i))
+    const data: R[] = Array.from({ length: 12_000 }, (_, i) => ({
+      id: i,
+      n: i % 100,
+      c: own(pool[(i * 7919) % 60] as string, i % 2 === 0),
+    }))
+    const { t, held } = probed(data)
+    const count = countFolds()
+    t.setColumnFilter('c', { type: 'contains', value: 'AMET 7' })
+    expect(ids(t)).toEqual(want(data, 'amet 7'))
+    // The needle and the 60 texts.
+    expect(count.calls).toBe(61)
+    const f = held()[0] as Shape
+    expect(f.ids).toBeInstanceOf(Uint8Array)
+    expect(f.texts).toHaveLength(61)
+    expect(new Set(f.ids as Uint8Array).size).toBe(60)
+    for (const last of ['0', 'k', 'amet ;']) {
+      t.setColumnFilter('c', { type: 'contains', value: last })
+      expect(ids(t)).toEqual(want(data, last))
+    }
+  })
+})
